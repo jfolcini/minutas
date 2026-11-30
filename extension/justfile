@@ -48,6 +48,28 @@ pack:
     mkdir -p build  # gnome-extensions 46 crashes on a missing --out-dir
     gnome-extensions pack --force --extra-source=status.js --out-dir=build .
 
+# The two API calls GNOME 49's `gnome-extensions upload` makes, which GNOME 46 lacks. Uploading
+# accepts the site's terms of service, as its upload page's checkboxes do. The password reaches
+# curl on its input, never its command line.
+# Upload the zip to extensions.gnome.org, where it waits for review; asks for your login there.
+upload: pack
+    #!/usr/bin/env bash
+    set -euo pipefail
+    api=https://extensions.gnome.org/api/v1
+    echo "Uploading accepts the terms of service at https://extensions.gnome.org/upload/."
+    read -rp "Username on extensions.gnome.org: " user
+    read -rsp "Password: " password
+    echo
+    login=$(printf '%s' "$password" | curl -sS "$api/accounts/login/" \
+        --data-urlencode "login=$user" --data-urlencode "password@-")
+    token=$(python3 -I -c 'import json, sys; print(json.load(sys.stdin)["token"]["token"])' \
+        <<<"$login" 2>/dev/null) || { echo "Login refused: $login" >&2; exit 1; }
+    said=$(printf 'Authorization: Token %s\n' "$token" | curl -sS --fail-with-body -H @- \
+        -F "source=@build/{{ uuid }}.shell-extension.zip;type=application/zip" \
+        -F shell_license_compliant=true -F tos_compliant=true "$api/extensions") \
+        || { echo "Upload refused: $said" >&2; exit 1; }
+    echo "Uploaded. Nobody gets it until extensions.gnome.org's review approves it."
+
 # A GNOME Shell in a window, to try the installed extension without logging out (--nested up to 48, --devkit from 49).
 nested:
     major=$(gnome-shell --version | sed -E 's/[^0-9]*([0-9]+).*/\1/'); \

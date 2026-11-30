@@ -49,12 +49,15 @@ The test suite runs the Recordings window for real, on Ubuntu's own PyGObject, G
 | Install the extension into your session and enable it (log out once on Wayland) | `just ext install` | |
 | Try the installed extension in a GNOME Shell window | `just ext nested` | |
 | Follow GNOME Shell's log | `just ext logs` | `journalctl -f -o cat /usr/bin/gnome-shell` |
+| Upload the extension to extensions.gnome.org for review | `just ext upload` | asks for your login there |
 
 - **At commit**, the hooks fix whitespace, formatting and fixable lint findings in place and abort the commit once: re-stage and commit again. They also run ty, typos, oxlint and the vitest tests on the extension, the Markdown, shell and workflow linters, and gitleaks.
 - **At push**, the hooks run the test suite with its coverage floor and `pip-audit` over `uv.lock`, and refuse a direct push to `main`.
 - **CI** runs the same hooks (`.github/workflows/_validate.yml`), the tests, the extension's checks, and a link check over the Markdown.
 
 The README's screenshots are the real Recordings window and its Settings, drawn by GTK from made-up recordings that `scripts/screenshots.py` writes into a temporary folder, on a display and session bus of its own: it never reads or writes your recordings, settings or keyring. Run `just screenshots` after a change to what the window shows, and commit the images it rewrites. It needs the window's packages above, and `sudo apt install fonts-cantarell` for GNOME's font.
+
+extensions.gnome.org carries the top-bar extension alone, and a person there reviews every upload before anyone gets it. After a release that changed `extension/`, run `just ext upload`; a release that changed only the app needs none. Keep `version` out of `extension/metadata.json`: the Shell's update check against extensions.gnome.org skips a copy without one, and with one it would swap the copy `install.sh` put in place for the reviewed one there, which can lag the app.
 
 Coverage is measured with branches, and `pytest` fails under the floor set in `pyproject.toml` (`[tool.coverage.report] fail_under`); on a pull request every changed line must be covered. The tests run in random order (pytest-randomly; rerun a failure with the `--randomly-seed=…` it prints), with a per-test timeout, with every annotation checked at run time by beartype, and with warnings as errors.
 
