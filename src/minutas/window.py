@@ -62,7 +62,9 @@ DELETE_WARNING = (
     "Both tracks are deleted for good. The transcript and everything published stay. "
     "Without the audio the recording can't be transcribed again, and publishing leaves it out."
 )
-CUSTOM_NAME = "Custom name…"
+FIND_NAME = "Search or type a name"
+# Pixels: a long list of names scrolls rather than run off the screen.
+NAMES_HEIGHT = 360
 RENAME_NOTE = "A typed name is kept for good, and the next Publish to Agaric applies it."
 ASK_LINK = "Paste an issue link to comment on it, or a project link to open a new issue"
 NOT_A_LINK = "Not a GitLab issue or project link"
@@ -645,41 +647,14 @@ def audio_of(recording_id: str, key: str) -> list[Path]:
     return [folder / name for name in names if store.has_audio(folder / name)]
 
 
-def name_menu(recording_id: str, speaker: str, attendees: Sequence[str]) -> Gio.Menu:
-    """The names on offer for a speaker: the meeting's attendees, then one to type."""
-    menu = Gio.Menu()
-    for attendee in attendees:
-        # A menu takes "_" for the mark of a shortcut key; doubled, it is the letter.
-        named = Gio.MenuItem.new(attendee.replace("_", "__"), None)
-        named.set_action_and_target_value(
-            "win.name-speaker", GLib.Variant("(sss)", (recording_id, speaker, attendee))
-        )
-        menu.append_item(named)
-    custom = Gio.MenuItem.new(CUSTOM_NAME, None)
-    custom.set_action_and_target_value(
-        "win.type-speaker-name", GLib.Variant("(ss)", (recording_id, speaker))
-    )
-    menu.append_item(custom)
-    return menu
-
-
-class SpeakerControls:
-    """A speaker's row: the name it goes by, and the menu that gives it one."""
-
-    def __init__(self, recording_id: str, speaker: str) -> None:
-        self.recording_id = recording_id
-        self.speaker = speaker
-        self.row = text_row(speaker)
-        self.picker = Gtk.MenuButton(label="Name", valign=Gtk.Align.CENTER)
-        self.row.add_suffix(self.picker)
-        self.offered: tuple[str, ...] | None = None
-
-    def display(self, name: str, attendees: tuple[str, ...]) -> None:
-        self.row.set_subtitle(name)
-        # A new menu is a new popover: only when what it offers changed.
-        if attendees != self.offered:
-            self.offered = attendees
-            self.picker.set_menu_model(name_menu(self.recording_id, self.speaker, attendees))
+def speaker_row(recording_id: str, speaker: str, window: "HistoryWindow") -> Adw.ActionRow:
+    """A speaker's row: the name it goes by, and the picker that gives it one."""
+    row = text_row(speaker)
+    picker = Gtk.MenuButton(label="Name", valign=Gtk.Align.CENTER)
+    # Made each time it opens, so it offers every name given until then.
+    picker.set_create_popup_func(window.offer_names, recording_id, speaker)
+    row.add_suffix(picker)
+    return row
 
 
 class ActionControls:
@@ -728,7 +703,8 @@ class Details:
     def __init__(self, view: RowView, expander: Adw.ExpanderRow, window: "HistoryWindow") -> None:
         recording_id = view.recording_id
         self.expander = expander
-        self.speakers: dict[str, SpeakerControls] = {}
+        self.window = window
+        self.speakers: dict[str, Adw.ActionRow] = {}
         self.tracks = {
             track.key: TrackControls(track.title, track.key, recording_id, window)
             for track in view.tracks
@@ -780,10 +756,10 @@ class Details:
             self.publish_gitlab.row,
             self.publish_github.row,
         )
-        for row in [*(controls.row for controls in self.speakers.values()), *below]:
+        for row in [*self.speakers.values(), *below]:
             self.expander.remove(row)
-        self.speakers = {key: SpeakerControls(view.recording_id, key) for key in speakers}
-        for row in [*(controls.row for controls in self.speakers.values()), *below]:
+        self.speakers = {key: speaker_row(view.recording_id, key, self.window) for key in speakers}
+        for row in [*self.speakers.values(), *below]:
             self.expander.add_row(row)
 
     def display(self, view: RowView) -> None:
@@ -800,7 +776,7 @@ class Details:
         self.transcribe.display(view.transcribe)
         self.list_speakers(view)
         for speaker in view.speakers:
-            self.speakers[speaker.key].display(speaker.name, view.attendees)
+            self.speakers[speaker.key].set_subtitle(speaker.name)
         self.summarize.display(view.summarize)
         # Each new label is a new box and label inside the button, even an unchanged one.
         if self.presets.get_label() != view.summarize.menu:
@@ -944,14 +920,6 @@ class HistoryWindow(Adw.ApplicationWindow):
         status = Gio.File.new_for_path(str(store.data_dir() / "status.json"))
         self.monitor = status.monitor_file(Gio.FileMonitorFlags.NONE, None)
         self.monitor.connect("changed", self.status_changed)
-        # What a speaker's menu does: an action each, told which recording and speaker.
-        for name, parameters, activated in (
-            ("name-speaker", "(sss)", self.speaker_picked),
-            ("type-speaker-name", "(ss)", self.type_speaker_name),
-        ):
-            action = Gio.SimpleAction.new(name, GLib.VariantType.new(parameters))
-            action.connect("activate", activated)
-            self.add_action(action)
         self.delete_audio_over_limits()
 
     def search_bar_for(self, search: Gtk.SearchEntry) -> Gtk.SearchBar:
@@ -1152,13 +1120,65 @@ class HistoryWindow(Adw.ApplicationWindow):
         store.write_status()
         self.refresh()
 
-    def speaker_picked(self, _action: Gio.SimpleAction, picked: GLib.Variant) -> None:
-        self.name_speaker(*picked.unpack())
+    def offer_names(self, picker: Gtk.MenuButton, recording_id: str, speaker: str) -> None:
+        """A search over the names a speaker may be given, which takes a new one too."""
+        offered = window_view.names_offered(
+            self.rows[recording_id].view.attendees, [row.view for row in self.rows.values()]
+        )
+        search = Gtk.SearchEntry(placeholder_text=FIND_NAME)
+        names = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        # The handlers hold no widget that holds them, or the row would never be freed.
+        search.connect("changed", self.list_names, names, recording_id, speaker, offered)
+        search.connect("activate", self.name_entered, recording_id, speaker, offered)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.append(search)
+        box.append(
+            Gtk.ScrolledWindow(
+                child=names,
+                hscrollbar_policy=Gtk.PolicyType.NEVER,
+                propagate_natural_height=True,
+                max_content_height=NAMES_HEIGHT,
+            )
+        )
+        popover = Gtk.Popover(child=box)
+        # GTK leaves the focus in a popover that closed, where keys reach an entry nobody sees.
+        popover.connect("closed", self.picker_closed)
+        picker.set_popover(popover)
+        self.list_names(search, names, recording_id, speaker, offered)
 
-    def type_speaker_name(self, _action: Gio.SimpleAction, asked: GLib.Variant) -> None:
-        recording_id, speaker = asked.unpack()
-        names = {shown.key: shown.name for shown in self.rows[recording_id].view.speakers}
-        self.ask_name(f"Name {speaker}", names[speaker], self.name_speaker, recording_id, speaker)
+    def picker_closed(self, popover: Gtk.Popover) -> None:
+        cast("Gtk.Widget", popover.get_parent()).grab_focus()
+
+    def list_names(
+        self,
+        search: Gtk.SearchEntry,
+        names: Gtk.Box,
+        recording_id: str,
+        speaker: str,
+        offered: tuple[str, ...],
+    ) -> None:
+        while (shown := names.get_first_child()) is not None:
+            names.remove(shown)
+        matching, new = window_view.names_shown(search.get_text(), offered)
+        choices = [(name, name) for name in matching]
+        if new is not None:
+            choices.append((new, f"Use “{new}”"))
+        for name, label in choices:
+            choice = Gtk.Button(label=label, has_frame=False)
+            cast("Gtk.Label", choice.get_child()).set_xalign(0)
+            choice.connect("clicked", self.name_picked, recording_id, speaker, name)
+            names.append(choice)
+
+    def name_entered(
+        self, search: Gtk.SearchEntry, recording_id: str, speaker: str, offered: tuple[str, ...]
+    ) -> None:
+        name = window_view.name_entered(search.get_text(), offered)
+        if name is not None:
+            self.name_picked(search, recording_id, speaker, name)
+
+    def name_picked(self, picked: Gtk.Widget, recording_id: str, speaker: str, name: str) -> None:
+        cast("Gtk.Popover", picked.get_ancestor(Gtk.Popover)).popdown()
+        self.name_speaker(recording_id, speaker, name)
 
     def name_speaker(self, recording_id: str, speaker: str, name: str) -> None:
         # The transcript is written again with the name, for whatever is published next.
