@@ -20,6 +20,9 @@ from minutas.window_view import (
     folded,
     limits_warning,
     matches,
+    name_entered,
+    names_offered,
+    names_shown,
     row,
     searched,
     trash_refusal,
@@ -121,6 +124,99 @@ def test_a_meeting_without_a_calendar_event_has_speakers_and_no_attendees() -> N
 
     assert view.speakers == (SpeakerView(key="Speaker 1", name=""),)
     assert view.attendees == ()
+
+
+def named(recording_id: str, *names: str) -> RowView:
+    """A recording whose call speakers go by the names, "" for one nobody named."""
+    return replace(
+        shown([]),
+        recording_id=recording_id,
+        speakers=tuple(
+            SpeakerView(key=f"Speaker {place}", name=name) for place, name in enumerate(names, 1)
+        ),
+    )
+
+
+def test_a_speaker_is_offered_the_attendees_then_the_names_given_before_newest_first() -> None:
+    older = named("2026-11-17T10-00-00", "Caro Paz", "", "Bob Ruiz")
+    newer = named("2026-11-18T13-05-42", "Bob Ruiz", "Ana Díaz")
+
+    # Each once, where it first comes: Ana is an attendee, and Bob was named last in the newer.
+    assert names_offered(("Ana Díaz", "Dani Gil"), [older, newer]) == (
+        "Ana Díaz",
+        "Dani Gil",
+        "Bob Ruiz",
+        "Caro Paz",
+    )
+
+
+def test_a_speaker_of_a_meeting_without_attendees_or_names_is_offered_none() -> None:
+    assert names_offered((), [named("2026-11-18T13-05-42", "", "")]) == ()
+
+
+@given(
+    st.lists(st.text(max_size=4)),
+    st.lists(st.lists(st.text(max_size=4), max_size=4), max_size=4),
+)
+def test_every_name_is_offered_once_with_the_attendees_first(
+    attendees: list[str], given_names: list[list[str]]
+) -> None:
+    views = [
+        named(f"2026-11-{day:02}T10-00-00", *names) for day, names in enumerate(given_names, 1)
+    ]
+
+    offered = names_offered(attendees, views)
+
+    assert len(offered) == len(set(offered))
+    assert offered[: len(set(attendees))] == tuple(dict.fromkeys(attendees))
+    assert set(offered) == {*attendees, *(name for names in given_names for name in names if name)}
+
+
+OFFERED = ("Ana Díaz", "bob_ruiz", "José Pérez")
+
+
+@pytest.mark.parametrize(
+    ("typed", "names", "new"),
+    [
+        ("", OFFERED, None),
+        ("  ", OFFERED, None),
+        ("jose", ("José Pérez",), "jose"),
+        ("PÉREZ jo", ("José Pérez",), "PÉREZ jo"),
+        ("  Caro\tPaz ", (), "Caro Paz"),
+        # One of them, whatever its case and accents, is no new name.
+        ("ana diaz", ("Ana Díaz",), None),
+        ("Ana Díaz", ("Ana Díaz",), None),
+    ],
+)
+def test_typing_narrows_the_names_and_offers_one_that_is_new(
+    typed: str, names: tuple[str, ...], new: str | None
+) -> None:
+    assert names_shown(typed, OFFERED) == (names, new)
+
+
+@pytest.mark.parametrize(
+    ("typed", "name"),
+    [
+        ("bob", "bob_ruiz"),
+        ("a", "Ana Díaz"),
+        ("  Caro\tPaz ", "Caro Paz"),
+        ("ana diaz", "Ana Díaz"),
+        ("", None),
+        (" \n", None),
+    ],
+)
+def test_enter_gives_the_first_name_shown_else_the_new_one(typed: str, name: str | None) -> None:
+    assert name_entered(typed, OFFERED) == name
+
+
+@given(st.text(), st.lists(st.text()))
+def test_enter_gives_a_name_on_offer_or_the_one_typed(typed: str, offered: list[str]) -> None:
+    name = name_entered(typed, offered)
+
+    if clean_name(typed) is None:
+        assert name is None
+    else:
+        assert name in {*offered, clean_name(typed)}
 
 
 def test_a_typed_name_says_so() -> None:

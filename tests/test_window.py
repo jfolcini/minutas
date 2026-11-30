@@ -255,7 +255,7 @@ SAID = [
     store.Segment(start=11.0, end=14.0, speaker="Me", text="Dale."),
     store.Segment(start=15.0, end=16.0, speaker="Speaker 2", text="Sí."),
 ]
-CHOICES = ["Ana Díaz", "bob_ruiz", "Custom name…"]
+ATTENDEES = ["Ana Díaz", "bob_ruiz"]
 
 
 def transcribe(segments: list[store.Segment], recording_id: str = FIRST) -> None:
@@ -270,7 +270,7 @@ def transcribe(segments: list[store.Segment], recording_id: str = FIRST) -> None
 def transcribed() -> str:
     """A recording of a calendar event, transcribed: two speakers on the call."""
     recording_id = recording()
-    store.set_calendar_event(recording_id, "Weekly sync", ["Ana Díaz", "bob_ruiz"])
+    store.set_calendar_event(recording_id, "Weekly sync", ATTENDEES)
     transcribe(SAID, recording_id)
     return recording_id
 
@@ -290,29 +290,45 @@ def pickers(row: Gtk.Widget) -> dict[str, Gtk.MenuButton]:
     }
 
 
-def choices(shown: window.HistoryWindow, picker: Gtk.MenuButton) -> list[str]:
-    """What the open menu reads, top to bottom."""
+def open_picker(
+    shown: window.HistoryWindow, picker: Gtk.MenuButton, typed: str = ""
+) -> tuple[Gtk.Popover, Gtk.SearchEntry]:
+    """The picker open on screen, with typed in its search."""
     picker.popup()
     draw(shown)
     popover = picker.get_popover()
     assert popover is not None
-    offered = [text for text in texts(popover) if text]
+    assert popover.get_visible()
+    [search] = [widget for widget in descendants(popover) if isinstance(widget, Gtk.SearchEntry)]
+    search.set_text(typed)
+    settle()
+    return popover, search
+
+
+def choices(shown: window.HistoryWindow, picker: Gtk.MenuButton, typed: str = "") -> list[str]:
+    """What the open picker offers for what was typed, top to bottom."""
+    popover, _ = open_picker(shown, picker, typed)
+    offered = list(buttons(popover))
     picker.popdown()
     settle()
     return offered
 
 
-def choose(shown: window.HistoryWindow, picker: Gtk.MenuButton, choice: str) -> None:
-    """Activates the menu's item, as a click on it does."""
-    menu = picker.get_menu_model()
-    assert menu is not None
-    [item] = [place for place, label in enumerate(choices(shown, picker)) if label == choice]
-    action = menu.get_item_attribute_value(item, "action", None)
-    assert action is not None
-    assert shown.activate_action(
-        action.get_string(), menu.get_item_attribute_value(item, "target", None)
-    )
-    settle()
+def choose(
+    shown: window.HistoryWindow, picker: Gtk.MenuButton, choice: str, typed: str = ""
+) -> None:
+    """Clicks a choice the picker offers for what was typed, which closes it."""
+    popover, _ = open_picker(shown, picker, typed)
+    press(popover, choice)
+    closed(shown, picker, popover)
+
+
+def closed(shown: window.HistoryWindow, picker: Gtk.MenuButton, popover: Gtk.Popover) -> None:
+    """The picker closed, and the keys reach its button again, not what it held."""
+    assert not popover.get_visible()
+    focus = shown.get_focus()
+    assert focus is not None
+    assert focus.get_parent() is picker
 
 
 def status_names() -> list[object]:
@@ -922,10 +938,10 @@ def test_the_speakers_sit_between_the_transcription_and_the_summary(
         ("Publish to GitLab", "Not published"),
         ("Publish to GitHub", "Not published"),
     ]
-    # An attendee's "_" is a letter of the name, not the mark of a shortcut key.
+    # Ana, named already, is offered once.
     assert {speaker: choices(shown, picker) for speaker, picker in pickers(row).items()} == {
-        "Speaker 1": CHOICES,
-        "Speaker 2": CHOICES,
+        "Speaker 1": ATTENDEES,
+        "Speaker 2": ATTENDEES,
     }
 
 
@@ -938,10 +954,40 @@ def test_without_a_calendar_event_a_speaker_can_still_be_named(
 
     row = expand(shown)
 
-    assert choices(shown, pickers(row)["Speaker 1"]) == ["Custom name…"]
+    picker = pickers(row)["Speaker 1"]
+    assert choices(shown, picker) == []
+    assert choices(shown, picker, "Caro") == ["Use “Caro”"]
 
 
-@pytest.mark.parametrize("attendee", ["Ana Díaz", "bob_ruiz"])
+def test_a_speaker_is_offered_the_names_given_before_after_the_attendees(
+    history: Callable[[], window.HistoryWindow],
+) -> None:
+    older = recording(started=START - timedelta(days=7))
+    transcribe(SAID, older)
+    store.set_speaker_name(older, "Speaker 1", "Caro Paz")
+    store.set_speaker_name(older, "Speaker 2", "Ana Díaz")
+    newer = recording(started=START + timedelta(days=1))
+    transcribe(SAID, newer)
+    store.set_speaker_name(newer, "Speaker 2", "Dani Gil")
+    transcribed()
+    shown = history()
+    row = expand(shown)
+
+    assert choices(shown, pickers(row)["Speaker 2"]) == [*ATTENDEES, "Dani Gil", "Caro Paz"]
+
+    # A name given is offered from then on, as the recording it was given in places it.
+    choose(shown, pickers(row)["Speaker 1"], "Use “Eva Sosa”", typed="Eva Sosa")
+    wait_until(lambda: ("Speaker 1", "Eva Sosa") in lines(row))
+
+    assert choices(shown, pickers(row)["Speaker 2"]) == [
+        *ATTENDEES,
+        "Dani Gil",
+        "Eva Sosa",
+        "Caro Paz",
+    ]
+
+
+@pytest.mark.parametrize("attendee", ATTENDEES)
 def test_picking_an_attendee_names_the_speaker_in_the_transcript(
     history: Callable[[], window.HistoryWindow], attendee: str
 ) -> None:
@@ -966,19 +1012,25 @@ def test_picking_an_attendee_names_the_speaker_in_the_transcript(
     assert ("Speaker 1", "") in lines(row)
 
 
-def test_a_custom_name_is_typed_and_kept(history: Callable[[], window.HistoryWindow]) -> None:
+def test_typing_narrows_the_names_and_offers_a_new_one(
+    history: Callable[[], window.HistoryWindow],
+) -> None:
+    transcribed()
+    shown = history()
+    row = expand(shown)
+    picker = pickers(row)["Speaker 1"]
+
+    assert choices(shown, picker, "ANA") == ["Ana Díaz", "Use “ANA”"]
+    assert choices(shown, picker, "ana diaz") == ["Ana Díaz"]
+    assert choices(shown, picker, "  Caro\tPaz ") == ["Use “Caro Paz”"]
+
+
+def test_a_new_name_is_typed_and_kept(history: Callable[[], window.HistoryWindow]) -> None:
     transcribed()
     shown = history()
     row = expand(shown)
 
-    choose(shown, pickers(row)["Speaker 1"], "Custom name…")
-    dialog = open_dialog(shown)
-    assert isinstance(dialog, Adw.AlertDialog)
-    assert dialog.get_heading() == "Name Speaker 1"
-    [entry] = [widget for widget in descendants(dialog) if isinstance(widget, Gtk.Entry)]
-    assert entry.get_text() == ""
-    entry.set_text("  Caro\tPaz ")
-    press(dialog, "Save")
+    choose(shown, pickers(row)["Speaker 1"], "Use “Caro Paz”", typed="  Caro\tPaz ")
 
     assert store.load_recording(FIRST).get("speakers") == {
         "Speaker 1": "Caro Paz",
@@ -986,36 +1038,50 @@ def test_a_custom_name_is_typed_and_kept(history: Callable[[], window.HistoryWin
     }
     assert read_transcript().splitlines()[0] == "[00:00:04] **Caro Paz:** Arrancamos."
     wait_until(lambda: ("Speaker 1", "Caro Paz") in lines(row))
-
-    # Typed again, it starts from the name it has.
-    choose(shown, pickers(row)["Speaker 1"], "Custom name…")
-    dialog = open_dialog(shown)
-    [entry] = [widget for widget in descendants(dialog) if isinstance(widget, Gtk.Entry)]
-    assert entry.get_text() == "Caro Paz"
-    press(dialog, "Cancel")
+    # Opened again, the picker starts from nothing typed, and offers the name to every speaker.
+    assert choices(shown, pickers(row)["Speaker 2"]) == [*ATTENDEES, "Caro Paz"]
 
 
-@pytest.mark.parametrize(("typed", "answer"), [("Caro Paz", "Cancel"), (" ", "Save")])
-def test_a_custom_name_changes_nothing_when_cancelled_or_left_empty(
-    history: Callable[[], window.HistoryWindow], typed: str, answer: str
+@pytest.mark.parametrize(("typed", "name"), [("BOB", "bob_ruiz"), (" Caro  Paz", "Caro Paz")])
+def test_enter_names_the_speaker_after_the_first_choice(
+    history: Callable[[], window.HistoryWindow], typed: str, name: str
+) -> None:
+    transcribed()
+    shown = history()
+    row = expand(shown)
+    picker = pickers(row)["Speaker 2"]
+    popover, search = open_picker(shown, picker, typed)
+
+    search.emit("activate")
+    settle()
+
+    closed(shown, picker, popover)
+    assert store.load_recording(FIRST).get("speakers") == {
+        "Speaker 1": "Speaker 1",
+        "Speaker 2": name,
+    }
+
+
+def test_enter_with_nothing_typed_changes_nothing(
+    history: Callable[[], window.HistoryWindow],
 ) -> None:
     transcribed()
     before = read_transcript()
     shown = history()
     row = expand(shown)
+    popover, search = open_picker(shown, pickers(row)["Speaker 1"], " ")
 
-    choose(shown, pickers(row)["Speaker 1"], "Custom name…")
-    dialog = open_dialog(shown)
-    [entry] = [widget for widget in descendants(dialog) if isinstance(widget, Gtk.Entry)]
-    entry.set_text(typed)
-    press(dialog, answer)
+    search.emit("activate")
+    settle()
 
+    assert popover.get_visible()
     assert store.load_recording(FIRST).get("speakers") == {
         "Speaker 1": "Speaker 1",
         "Speaker 2": "Speaker 2",
     }
     assert read_transcript() == before
-    assert shown.get_visible_dialog() is None
+    popover.popdown()
+    settle()
 
 
 def test_the_speakers_follow_each_transcription(
@@ -4397,14 +4463,11 @@ def test_a_row_that_goes_takes_everything_it_showed_with_it(
         ("Move to Trash…", "Cancel"),
         ("Delete now", "Cancel"),
         ("Details", None),
-        ("Custom name…", "Cancel"),
         # Each publisher's own Publish… asks for its own link.
         ("publish_gitlab", "Cancel"),
         ("publish_github", "Cancel"),
     ):
-        if label == "Custom name…":
-            choose(shown, pickers(row)["Speaker 2"], label)
-        elif label.startswith("publish_"):
+        if label.startswith("publish_"):
             press(getattr(shown.details[FIRST], label).row, "Publish…")
         elif label in {"Rename…", "Move to Trash…"}:
             choose_from_row_menu(shown, label)
@@ -4421,14 +4484,24 @@ def test_a_row_that_goes_takes_everything_it_showed_with_it(
         settle()
         assert shown.get_visible_dialog() is None
         assert closed == [True]
+    # A speaker's picker is made anew each time it opens: the one it replaces goes.
+    picker = pickers(row)["Speaker 2"]
+    first = open_picker(shown, picker, "Caro")[0]
+    replaced = finalized([first])
+    picker.popdown()
+    del first
+    gc.collect()
+    settle()
+    choices(shown, picker, "Ana")
+    assert replaced == [True]
     watched = [
         widget
         for widget in descendants(row)
-        if isinstance(widget, Gtk.Button | Gtk.MenuButton | Adw.ActionRow)
+        if isinstance(widget, Gtk.Button | Gtk.MenuButton | Gtk.Popover | Adw.ActionRow)
     ]
     freed = finalized([row, *watched])
     expected = len(watched) + 1
-    del row, watched
+    del row, watched, picker
 
     shutil.rmtree(store.recording_dir(FIRST))
     shown.refresh()

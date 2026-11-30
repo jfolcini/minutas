@@ -5,9 +5,10 @@ No GTK and no files here: the window draws what these functions return.
 
 import re
 import unicodedata
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
+from operator import attrgetter
 
 from minutas import store
 
@@ -114,7 +115,8 @@ class RowView:
     # Why Delete now cannot be pressed; empty when it can.
     delete_disabled: str
     transcribe: ActionView
-    # The call's speakers, in the order they first speak, and the names offered for them.
+    # The call's speakers, in the order they first speak, and the meeting's attendees, the first
+    # names offered for them.
     speakers: tuple[SpeakerView, ...]
     attendees: tuple[str, ...]
     summarize: ActionView
@@ -192,6 +194,33 @@ def searched(view: RowView, transcript: str) -> str:
 def matches(typed: str, text: str) -> bool:
     """Whether every word typed is in the text, folded already, whatever its case and accents."""
     return all(word in text for word in folded(typed).split())
+
+
+def names_offered(attendees: Sequence[str], views: Iterable[RowView]) -> tuple[str, ...]:
+    """The names a speaker is offered: the meeting's attendees, then the names speakers were
+    given in any recording, newest first; each once."""
+    newest_first = sorted(views, key=attrgetter("recording_id"), reverse=True)
+    given = [speaker.name for view in newest_first for speaker in view.speakers if speaker.name]
+    return tuple(dict.fromkeys([*attendees, *given]))
+
+
+def names_shown(typed: str, offered: Sequence[str]) -> tuple[tuple[str, ...], str | None]:
+    """The offered names with every word typed, whatever its case and accents, and the name
+    typed, cleaned, when it is none of them; None when nothing was typed."""
+    shown = tuple(name for name in offered if matches(typed, folded(name)))
+    name = clean_name(typed)
+    if name is None or folded(name) in map(folded, offered):
+        return shown, None
+    return shown, name
+
+
+def name_entered(typed: str, offered: Sequence[str]) -> str | None:
+    """The name Enter gives: the first offered name shown, else the one typed; None when
+    nothing was typed."""
+    if clean_name(typed) is None:
+        return None
+    shown, new = names_shown(typed, offered)
+    return next(iter(shown), new)
 
 
 def latest(runs: Sequence[store.Run], action: str) -> tuple[int, store.Run] | None:
