@@ -938,8 +938,7 @@ def test_the_speakers_sit_between_the_transcription_and_the_summary(
         ("Publish to GitLab", "Not published"),
         ("Publish to GitHub", "Not published"),
     ]
-    # An attendee's "_" is a letter of the name, not the mark of a shortcut key; Ana, named
-    # already, is offered once.
+    # Ana, named already, is offered once.
     assert {speaker: choices(shown, picker) for speaker, picker in pickers(row).items()} == {
         "Speaker 1": ATTENDEES,
         "Speaker 2": ATTENDEES,
