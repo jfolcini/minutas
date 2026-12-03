@@ -256,7 +256,7 @@ step_agaric_mcp() {
     return
   fi
   missing_tools+=(agaric-mcp)
-  report agaric-mcp "no agaric-mcp with \`call\` at $own or on the PATH; Publish to Agaric needs it. Install Agaric 0.26 or newer and start it once"
+  report agaric-mcp "no agaric-mcp with \`call\` at $own or on the PATH; Publish to Agaric needs it. Install Agaric 1.0 or newer and start it once"
 }
 
 # GitLab's own .deb replaces Ubuntu's older glab in place; the snap can't read hidden folders in the

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import cast
+from unittest.mock import ANY
 
 import keyring
 import pytest
@@ -384,6 +385,12 @@ def with_summary(recording_id: str, text: str = SUMMARY) -> None:
     (store.recording_dir(recording_id) / "summary.md").write_text(text)
 
 
+def attached_summary(call: Call) -> tuple[str, bytes, bool]:
+    """The summary file the call sent: its name, what it held, and whether it outlived the call."""
+    path = Path(cast("str", call.arguments["summary_path"]))
+    return path.name, call.files["summary_path"], path.exists()
+
+
 @pytest.mark.usefixtures("configured")
 def test_publish_puts_the_summary_on_the_new_page(system: FakeSystem) -> None:
     recording_id = recording()
@@ -393,15 +400,16 @@ def test_publish_puts_the_summary_on_the_new_page(system: FakeSystem) -> None:
     assert agaric.publish(recording_id, PUBLISHED) is True
 
     call = system.calls[1]
-    assert (call.tool, call.arguments.get("summary_markdown")) == ("add_meeting", SUMMARY)
+    assert call.tool == "add_meeting"
     assert sorted(call.arguments) == [
         "audio_path",
         "date",
         "space_id",
-        "summary_markdown",
+        "summary_path",
         "title",
         "transcript_path",
     ]
+    assert attached_summary(call) == (f"{FIRST}.md", SUMMARY.encode(), False)
     assert runs(recording_id)[2].get("summary_run") == 1
 
 
@@ -414,10 +422,8 @@ def test_publish_to_a_page_adds_the_summary_with_the_files(system: FakeSystem) -
     agaric.publish(recording_id, PUBLISHED, page=OTHER_PAGE)
 
     call = system.calls[1]
-    assert (call.arguments["page"], call.arguments.get("summary_markdown")) == (
-        OTHER_PAGE,
-        SUMMARY,
-    )
+    assert call.arguments["page"] == OTHER_PAGE
+    assert attached_summary(call) == (f"{FIRST}.md", SUMMARY.encode(), False)
     assert runs(recording_id)[1].get("summary_run") == 0
     # The block that holds this recording's files, which need not be the page's first.
     assert runs(recording_id)[1].get("recording_block") == "01JREC"
@@ -439,8 +445,9 @@ def test_publish_again_after_summarize_adds_the_summary_and_the_proposed_name(
             "update_block_content",
             {"space_id": SPACE, "block_id": PAGE, "content": "Release plan 2026-11-18"},
         ),
-        ("add_meeting", {"space_id": SPACE, "block_id": "01JMINE", "summary_markdown": SUMMARY}),
+        ("add_meeting", {"space_id": SPACE, "block_id": "01JMINE", "summary_path": ANY}),
     ]
+    assert attached_summary(system.calls[1]) == (f"{FIRST}.md", SUMMARY.encode(), False)
     assert runs(recording_id)[2] == {
         **succeeded_run(title="Release plan 2026-11-18"),
         "queued_at": "2026-11-18T14:00:00+00:00",
@@ -461,8 +468,9 @@ def test_a_page_published_before_its_block_was_kept_gets_the_summary_by_page(
     assert agaric.publish(recording_id, PUBLISHED) is True
 
     assert [(call.tool, call.arguments) for call in system.calls] == [
-        ("add_meeting", {"space_id": SPACE, "page": PAGE, "summary_markdown": SUMMARY}),
+        ("add_meeting", {"space_id": SPACE, "page": PAGE, "summary_path": ANY}),
     ]
+    assert attached_summary(system.calls[0]) == (f"{FIRST}.md", SUMMARY.encode(), False)
     assert "recording_block" not in runs(recording_id)[2]
 
 
@@ -484,8 +492,9 @@ def test_publish_again_adds_a_newer_summary_and_never_the_same_one_twice(
     agaric.publish(recording_id, PUBLISHED)
 
     assert [call.arguments for call in system.calls] == [
-        {"space_id": SPACE, "block_id": "01JMINE", "summary_markdown": "The newer summary.\n"}
+        {"space_id": SPACE, "block_id": "01JMINE", "summary_path": ANY}
     ]
+    assert attached_summary(system.calls[0]) == (f"{FIRST}.md", b"The newer summary.\n", False)
     assert runs(recording_id)[3].get("summary_run") == 1
 
     agaric.publish(recording_id, PUBLISHED)
@@ -514,7 +523,10 @@ def test_a_summary_that_did_not_reach_the_page_is_added_by_the_next_publish(
 
     assert agaric.publish(recording_id, PUBLISHED) is True
 
-    assert [call.arguments.get("summary_markdown") for call in system.calls] == [SUMMARY, SUMMARY]
+    assert [call.files.get("summary_path") for call in system.calls] == [
+        SUMMARY.encode(),
+        SUMMARY.encode(),
+    ]
 
 
 @pytest.mark.usefixtures("configured")
@@ -942,7 +954,7 @@ def test_list_spaces_fails_with_agarics_reason(system: FakeSystem) -> None:
     settings.set_agaric_token(TOKEN)
     system.answers["list_spaces"] = [Answer(2, stderr="agaric-mcp: unknown argument: call\n")]
 
-    with pytest.raises(agaric.AgaricError, match=r"^Update Agaric to 0.26 or newer "):
+    with pytest.raises(agaric.AgaricError, match=r"^Update Agaric to 1.0 or newer "):
         agaric.list_spaces()
 
 

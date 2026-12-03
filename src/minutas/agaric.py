@@ -1,9 +1,10 @@
 """Publishes a recording to Agaric with its agaric-mcp bridge: `agaric-mcp call <tool> <json>`.
 
 The first publish makes the meeting page with add_meeting, with the summary if there is one.
-Once one has succeeded, publishing again never makes a second page: it renames that page when the
-recording's name changed, and adds a summary newer than the one it holds above the recording's
-block, the one that holds its files.
+The summary is attached to the recording's block, the one that holds its files, and Agaric shows it
+in the recording card under the player. Once one has succeeded, publishing again never makes a
+second page: it renames that page when the recording's name changed, and attaches a summary newer
+than the one it holds to the same block; the older one stays until it is removed in Agaric.
 """
 
 import json
@@ -15,7 +16,7 @@ import signal
 import subprocess
 import tempfile
 from collections.abc import Generator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import date, datetime
 from pathlib import Path
 from types import FrameType
@@ -48,9 +49,9 @@ NO_TOKEN = (
     f"Settings → Agent access, then {KEEP_IT}"
 )
 NO_SPACE = "No Agaric space chosen: choose one under Agaric in Minutas' Settings"
-BRIDGE_MISSING = "agaric-mcp not found: install Agaric 0.26 or newer and start it once"
+BRIDGE_MISSING = "agaric-mcp not found: install Agaric 1.0 or newer and start it once"
 UPDATE_AGARIC = (
-    "Update Agaric to 0.26 or newer and start it once: the agaric-mcp Minutas found has no "
+    "Update Agaric to 1.0 or newer and start it once: the agaric-mcp Minutas found has no "
     "`call` command"
 )
 NOT_RUNNING = "Agaric isn't running: start it and turn on Settings → Agent access"
@@ -83,8 +84,8 @@ class PublishRun(store.Run):
     title: NotRequired[str]
     # The Summarize run whose summary the page holds, so publishing again adds only a newer one.
     summary_run: NotRequired[int]
-    # The block holding the recording's files, which a later summary goes above: on a page that
-    # holds other recordings too, the page's first block holding a file may be another's.
+    # The block holding the recording's files, which a later summary is attached to: on a page
+    # that holds other recordings too, the page's first block holding a file may be another's.
     recording_block: NotRequired[str]
 
 
@@ -251,6 +252,19 @@ def meeting_files(folder: Path, log: Path) -> Generator[dict[str, str]]:
         yield files
 
 
+@contextmanager
+def summary_file(folder: Path) -> Generator[str]:
+    """A copy of the summary named after the recording, removed afterwards.
+
+    Agaric attaches it as `<name>.summary.md`, paired with the audio of the same name. It has a
+    folder of its own, as the transcript's copy has the same name.
+    """
+    with tempfile.TemporaryDirectory(dir=folder, prefix=".publish-") as work:
+        copy = Path(work) / f"{folder.name}.md"
+        shutil.copyfile(folder / store.SUMMARY, copy)
+        yield str(copy)
+
+
 def agent_token() -> str:
     try:
         token = settings.agaric_token()
@@ -283,15 +297,12 @@ def send(recording_id: str, runs: list[store.Run], page: str | None, log: Path) 
     space_id = settings.agaric_space_id()
     if space_id is None:
         raise AgaricError(NO_SPACE)
+    folder = store.recording_dir(recording_id)
     recording = store.load_recording(recording_id)
     day = datetime.fromisoformat(recording["started_at"]).date()
     title = page_title(recording["name"], day)
     taken = f"Agaric already has a page named {title}"
     summary_run = latest_success(runs, SUMMARIZE)
-    summary: dict[str, str] = {}
-    if summary_run is not None:
-        summary_file = store.recording_dir(recording_id) / store.SUMMARY
-        summary["summary_markdown"] = summary_file.read_text(encoding="utf-8")
     published = latest_success(runs, ACTION)
     if page is None and published is not None:
         previous = cast("PublishRun", runs[published])
@@ -306,7 +317,9 @@ def send(recording_id: str, runs: list[store.Run], page: str | None, log: Path) 
         if summary_run is not None and summary_run != previous.get("summary_run"):
             # A run from before blocks were kept knows only the page.
             target = {"page": page_id} if block is None else {"block_id": block}
-            call(token, "add_meeting", {"space_id": space_id, **target, **summary}, log)
+            with summary_file(folder) as summary:
+                meeting = {"space_id": space_id, **target, "summary_path": summary}
+                call(token, "add_meeting", meeting, log)
         return Published(page_id, title, block, summary_run)
     target = (
         {"title": recording["name"], "date": day.isoformat()} if page is None else {"page": page}
@@ -315,9 +328,10 @@ def send(recording_id: str, runs: list[store.Run], page: str | None, log: Path) 
     # back at once rather than after mixing a long meeting.
     call(token, "list_spaces", {}, log)
     try:
-        with meeting_files(store.recording_dir(recording_id), log) as files:
-            meeting = {"space_id": space_id, **target, **files, **summary}
-            answer = call(token, "add_meeting", meeting, log)
+        with meeting_files(folder, log) as files, ExitStack() as stack:
+            if summary_run is not None:
+                files["summary_path"] = stack.enter_context(summary_file(folder))
+            answer = call(token, "add_meeting", {"space_id": space_id, **target, **files}, log)
     except NameTakenError:
         found = call(token, "resolve", {"space_id": space_id, "names": [title]}, log)
         with unexpected():

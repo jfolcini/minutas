@@ -366,7 +366,7 @@ def test_app_uv_failure_stops_the_script(sandbox: Sandbox) -> None:
 def agaric_mcp_hint(sandbox: Sandbox) -> str:
     return (
         f"agaric-mcp: no agaric-mcp with `call` at {agarics_own_bridge(sandbox)} or on the PATH; "
-        "Publish to Agaric needs it. Install Agaric 0.26 or newer and start it once\n"
+        "Publish to Agaric needs it. Install Agaric 1.0 or newer and start it once\n"
     )
 
 
