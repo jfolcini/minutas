@@ -86,7 +86,7 @@ Recording runs as a user service, so it survives the lock screen. Transcription 
 
 ## Agaric contract
 
-Everything goes through one MCP tool, `add_meeting`, called with Agaric's own `agaric-mcp` bridge and an agent token from Settings → Agent access. Nothing in Agaric changes. The bridge is the copy an AppImage of Agaric 0.26 or newer keeps current at `${XDG_DATA_HOME:-~/.local/share}/com.agaric.app/bin/agaric-mcp`, else the `agaric-mcp` on the PATH, where Agaric's `.deb` puts it.
+Everything goes through one MCP tool, `add_meeting`, called with Agaric's own `agaric-mcp` bridge and an agent token from Settings → Agent access. Nothing in Agaric changes. The bridge is the copy an AppImage of Agaric 1.0 or newer keeps current at `${XDG_DATA_HOME:-~/.local/share}/com.agaric.app/bin/agaric-mcp`, else the `agaric-mcp` on the PATH, where Agaric's `.deb` puts it.
 
 ```bash
 agaric-mcp --token agt_… call add_meeting '{"space_id":"…","title":"Weekly sync","date":"2026-11-15","audio_path":"/…/rec.opus","transcript_path":"/…/rec.transcript.md"}'
@@ -99,7 +99,8 @@ agaric-mcp --token agt_… call add_meeting '{"space_id":"…","title":"Weekly s
 | `template` | Not sent: meeting pages get no template. If one is added later, its `<% recording %>` block becomes the recording block |
 | `audio_path` | The two tracks mixed into one Opus file at publish time; `.opus`, `.ogg`, `.mp3`, `.m4a`, `.wav`, `.webm` and `.flac` are accepted, at most 50 MB a file |
 | `transcript_path` | Markdown, stored as `<name>.transcript.md` |
-| `block_id` + `summary_markdown` | Publish to Agaric run again after Summarize: `block_id` is the recording block the first publish's result named, the one holding this recording's files, and the summary is written just above it; a newer summary goes there too, and the older one stays until removed in Agaric |
+| `summary_path` | `summary.md`, once Summarize has made one, copied as `<name>.md` and stored as `<name>.summary.md`, attached to the recording block: Agaric shows it in the recording card, under the player and above the folded transcript. Named after the recording, as the audio and transcript are, so Agaric pairs the three on a page that holds another recording too |
+| `block_id` | Publish to Agaric run again after Summarize: the recording block the first publish's result named, the one holding this recording's files, gets the summary attached; a newer summary is attached to the same block, and the older one stays until it is removed in Agaric |
 
 The transcript is one paragraph per segment; Agaric makes each timestamp seek the player.
 
@@ -193,7 +194,7 @@ Minutas lives in a GitHub repository. `install.sh` installs and updates it: it c
 | GNOME extension | `~/.local/share/gnome-shell/extensions/minutas@jfolcini.github.io/`, enabled in GNOME Shell's `enabled-extensions` setting: `gnome-extensions enable` asks the running Shell, which refuses an extension it found no files for at login | Files are identical and it's enabled |
 | Hugging Face token | Asked once, after you accept pyannote's conditions on Hugging Face, which gate its speaker model, as the script says when it asks; kept in the GNOME keyring | The keyring has it |
 | Models | Parakeet v3 and pyannote community-1 at the revisions pinned in the repository, in `~/.cache/minutas/models` | Those revisions are there |
-| agaric-mcp | Nothing; says to install Agaric 0.26 or newer and start it once, which puts in place the bridge Publish to Agaric's `call` needs | Agaric's own bridge (see Agaric contract), else the `agaric-mcp` on the PATH, has `call` |
+| agaric-mcp | Nothing; says to install Agaric 1.0 or newer and start it once, which puts in place the bridge Publish to Agaric's `call` needs | Agaric's own bridge (see Agaric contract), else the `agaric-mcp` on the PATH, has `call` |
 | glab | Nothing; names an older one it found and points to GitLab's own `.deb` of 1.91 or newer, which replaces Ubuntu's in place (the snap can't read `~/.local/share`, where the recordings are) | `glab` 1.91 or newer is on the PATH |
 | gh | Nothing; names an older one it found and says to install Ubuntu's own (`sudo apt install gh`) or one from [cli.github.com](https://cli.github.com) | `gh` 2.45 or newer is on the PATH |
 | Summarizer | Nothing; names an older Claude Code it found and says to run `claude update`, else prints how to install the Devin CLI and Claude Code | Claude Code 2.1.166 or newer is on the PATH, or the Devin CLI and no older Claude Code |
