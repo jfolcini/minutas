@@ -2718,6 +2718,7 @@ dependencies = [
 
 [package.optional-dependencies]
 speech = [
+    { name = "huggingface-hub" },
     { name = "nemo-toolkit", extra = ["asr"] },
     { name = "omegaconf" },
     { name = "pyannote-audio" },
@@ -2757,6 +2758,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "huggingface-hub", marker = "extra == 'speech'", specifier = ">=2.4.0" },
     { name = "jiwer", specifier = ">=4.0.0" },
     { name = "keyring", specifier = ">=25.7.0" },
     { name = "nemo-toolkit", extras = ["asr"], marker = "extra == 'speech'", specifier = ">=3.0.0" },

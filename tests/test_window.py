@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import version
 from pathlib import Path
@@ -65,14 +65,23 @@ sys.stderr.write(plan["stderr"])
 sys.exit(plan["exit"])
 """
 
-# What `minutas update` does, as far as the window can tell: it prints what its plan has it print,
-# on stdout then on stderr, and exits as the plan has it exit.
+# What `minutas update` does, as far as the window can tell: it names each step of its plan where
+# the window reads it, going on to the next once the test has seen it; then it prints what its
+# plan has it print, on stdout then on stderr, and exits as the plan has it exit.
 FAKE_UPDATE = """
-import json, sys
+import json, os, sys
 from pathlib import Path
 plan_file, *arguments = sys.argv[1:]
 plan = json.loads(Path(plan_file).read_text())
 Path(plan_file).with_name("called.json").write_text(json.dumps(arguments))
+progress = Path(os.environ["MINUTAS_UPDATE_PROGRESS"])
+Path(plan_file).with_name("progress.json").write_text(
+    json.dumps({"file": str(progress), "there": progress.exists()})
+)
+for step in plan["progress"]:
+    progress.write_text(json.dumps(step))
+    # A named pipe: opening it waits for the test to open it too.
+    Path(plan_file).with_name("seen").read_text()
 sys.stdout.write(plan["stdout"])
 sys.stdout.flush()
 sys.stderr.write(plan["stderr"])
@@ -475,10 +484,28 @@ class FakeUpdate:
         self.script = folder / "fake_update.py"
         self.script.write_text(FAKE_UPDATE)
         self.plan = folder / "update_plan.json"
+        os.mkfifo(folder / "seen")
         self.will("Already on the latest release, v0.4.0.\n")
 
-    def will(self, stdout: str, *, stderr: str = "", exit_status: int = 0) -> None:
-        self.plan.write_text(json.dumps({"stdout": stdout, "stderr": stderr, "exit": exit_status}))
+    def will(
+        self,
+        stdout: str,
+        *,
+        stderr: str = "",
+        exit_status: int = 0,
+        progress: Sequence[Mapping[str, object]] = (),
+    ) -> None:
+        plan = {"stdout": stdout, "stderr": stderr, "exit": exit_status, "progress": progress}
+        self.plan.write_text(json.dumps(plan))
+
+    def seen(self) -> None:
+        """Lets it go on to the next step of its plan."""
+        self.plan.with_name("seen").write_text("")
+
+    def progress_file(self) -> tuple[str, bool]:
+        """Where the window said to write the steps, and whether a file was there already."""
+        started = json.loads(self.plan.with_name("progress.json").read_text())
+        return str(started["file"]), bool(started["there"])
 
     def called(self) -> list[str]:
         calls = self.plan.with_name("called.json")
@@ -2769,6 +2796,34 @@ def test_an_update_says_to_open_the_window_again_and_when_to_log_out(
     assert list(buttons(dialog)) == ["Close"]
     press(dialog, "Close")
     assert shown.get_visible_dialog() is None
+
+
+def test_an_update_names_the_step_it_runs_and_how_much_of_the_download_is_done(
+    history: Callable[[], window.HistoryWindow], minutas_update: FakeUpdate
+) -> None:
+    minutas_update.will(
+        "Updating to v0.4.0.\nModels: fetched\n",
+        progress=[{"phase": "Speech environment"}, {"phase": "Models", "percent": 42}],
+    )
+    shown = history()
+    progress = store.data_dir() / "update.progress"
+    # Left by the last update: not this one's step.
+    progress.write_text('{"phase": "Summarizer"}')
+
+    assert shown.activate_action("win.update", None) is True
+    assert shown.update_progress.get_visible() is True
+    wait_until(lambda: shown.updating.get_title() == "Updating Minutas: Speech environment")
+    assert minutas_update.progress_file() == (str(progress), False)
+    minutas_update.seen()
+    wait_until(lambda: shown.updating.get_title() == "Updating Minutas: Models · 42%")
+    assert shown.update_progress.get_fraction() == 0.42
+    minutas_update.seen()
+
+    wait_until(lambda: shown.get_visible_dialog() is not None)
+    assert shown.update_progress.get_visible() is False
+    # As the next update starts.
+    assert shown.updating.get_title() == "Updating Minutas…"
+    press(open_dialog(shown), "Close")
 
 
 def test_an_update_on_the_latest_release_says_only_that_whatever_the_last_one_printed(

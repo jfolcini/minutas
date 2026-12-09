@@ -66,6 +66,20 @@ fail() {
   exit 1
 }
 
+# Under Update Minutas the window shows the step that runs, from the file it names in
+# MINUTAS_UPDATE_PROGRESS; written whole, by a rename, so it never reads half of it.
+progress() {
+  local file=${MINUTAS_UPDATE_PROGRESS:-}
+  if [[ -z $file ]]; then return; fi
+  printf '{"phase": "%s"}\n' "$1" >"$file.tmp"
+  mv -f "$file.tmp" "$file"
+}
+
+run_step() {
+  progress "$1"
+  "$2"
+}
+
 step_system_packages() {
   local missing=() package
   for package in "${system_packages[@]}"; do
@@ -224,24 +238,9 @@ step_models() {
   token=$(secret-tool lookup "${token_attributes[@]}" 2>/dev/null) || token=
   # A killed download leaves its partial file under a name huggingface_hub never reuses.
   if [[ -d $models_dir ]]; then find "$models_dir" -name '*.incomplete' -delete; fi
-  HF_TOKEN=$token "$speech_env/bin/python" - "$models_dir" "${models[@]}" <<'PY' || fail Models "see above, then run install.sh again."
-import sys
-
-from huggingface_hub import snapshot_download
-from huggingface_hub.errors import GatedRepoError
-
-for repo_id, revision, pattern in (spec.split() for spec in sys.argv[2:]):
-    try:
-        snapshot_download(
-            repo_id=repo_id, revision=revision, cache_dir=sys.argv[1], allow_patterns=pattern
-        )
-    except GatedRepoError:
-        sys.exit(
-            f"Hugging Face refused {repo_id}. Accept its conditions at "
-            f"https://huggingface.co/{repo_id} with the account the token belongs to. To replace "
-            "the token: secret-tool clear service minutas username huggingface"
-        )
-PY
+  # A file, as the worker runs the transcriber: the speech environment has no minutas package.
+  HF_TOKEN=$token "$speech_env/bin/python" -P "$repo_dir/src/minutas/speech_models.py" \
+    "$models_dir" "${models[@]}" || fail Models "see above, then run install.sh again."
   printf '%s\n' "${models[@]}" >"$revisions"
   report Models "fetched the pinned revisions into $models_dir"
 }
@@ -331,23 +330,23 @@ summary() {
 main() {
   # The intro says what it may ask for, which it can ask only in a terminal: not under Update Minutas.
   if [[ -t 0 ]]; then intro; fi
-  step_system_packages
-  step_uv
-  step_speech_environment
-  step_app
-  step_gnome_extension
+  run_step "System packages" step_system_packages
+  run_step uv step_uv
+  run_step "Speech environment" step_speech_environment
+  run_step App step_app
+  run_step "GNOME extension" step_gnome_extension
   # CI has no GNOME keyring or Hugging Face account, so it leaves these two out.
   if [[ ${MINUTAS_SKIP_MODELS:-} == 1 ]]; then
     report "Hugging Face token" "skipped: MINUTAS_SKIP_MODELS=1"
     report Models "skipped: MINUTAS_SKIP_MODELS=1"
   else
-    step_huggingface_token
-    step_models
+    run_step "Hugging Face token" step_huggingface_token
+    run_step Models step_models
   fi
-  step_agaric_mcp
-  step_glab
-  step_gh
-  step_summarizer
+  run_step agaric-mcp step_agaric_mcp
+  run_step glab step_glab
+  run_step gh step_gh
+  run_step Summarizer step_summarizer
   summary
 }
 

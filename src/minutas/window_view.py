@@ -9,6 +9,9 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from operator import attrgetter
+from typing import NotRequired, TypedDict
+
+from pydantic import TypeAdapter, with_config
 
 from minutas import store
 
@@ -54,6 +57,7 @@ ACCENTS = re.compile("[\u0300-\u036f]")
 # What install.sh says, run by an update too, when GNOME Shell has a new extension to load.
 LOG_OUT = "Log out and back in to load the top-bar extension."
 UPDATE_SILENT = "minutas update stopped without saying why"
+UPDATING = "Updating Minutas…"
 
 
 @dataclass(frozen=True)
@@ -146,6 +150,27 @@ class UpdateView:
 
     heading: str
     body: str
+
+
+@with_config(store.STORED)
+class UpdateProgress(TypedDict):
+    """What install.sh writes, under Update Minutas, of the step it runs."""
+
+    phase: str
+    # The whole percent of the step done, when the step can tell.
+    percent: NotRequired[int]
+
+
+UPDATE_PROGRESS = TypeAdapter(UpdateProgress)
+
+
+@dataclass(frozen=True)
+class UpdatingView:
+    """The banner and the bar under it while `minutas update` runs."""
+
+    title: str
+    # None while the step can't tell how far it has got: the bar shows it is busy instead.
+    fraction: float | None
 
 
 def limits_warning(over: int, size: str) -> str:
@@ -486,6 +511,23 @@ def agaric(listed: str, stderr: str, space_id: str | None) -> AgaricView:
         choices=choices,
         chosen=next((place for place, (space, _) in enumerate(choices) if space == space_id), None),
     )
+
+
+def updating(written: str) -> UpdatingView:
+    """What the window says while an update runs, from the file install.sh writes the step to.
+
+    The file is empty until the first step, and the install.sh is the release being updated to,
+    which may write another shape than this window knows: either way the window only says it is
+    updating.
+    """
+    try:
+        progress = UPDATE_PROGRESS.validate_json(written)
+    except ValueError:
+        return UpdatingView(UPDATING, None)
+    title = f"Updating Minutas: {progress['phase']}"
+    if "percent" not in progress:
+        return UpdatingView(title, None)
+    return UpdatingView(f"{title} · {progress['percent']}%", progress["percent"] / 100)
 
 
 def update(said: str, *, exited_ok: bool) -> UpdateView:

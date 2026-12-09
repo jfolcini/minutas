@@ -45,6 +45,7 @@ from minutas.window_view import (  # noqa: E402
     PUBLISH_GITLAB,
     SUMMARIZE,
     TRANSCRIBE,
+    UPDATING,
     ActionView,
     AgaricView,
     RowView,
@@ -159,7 +160,9 @@ CONTEXT_TRASH_WARNING = (
 # Read once: an update replaces the package on disk, not the one this window runs.
 PROJECT = metadata("minutas")
 ABOUT, UPDATE = "about", "update"
-UPDATING = "Updating Minutas…"
+# Where install.sh writes the step it runs, under Update Minutas, and how often the window reads it.
+UPDATE_PROGRESS = "MINUTAS_UPDATE_PROGRESS"
+UPDATE_PROGRESS_EVERY_MS = 500
 PLAY_ICON, PAUSE_ICON = "media-playback-start-symbolic", "media-playback-pause-symbolic"
 # The clock moves by whole seconds; four looks at the player's place in each keep the slider smooth.
 POSITION_EVERY_MS = 250
@@ -914,6 +917,9 @@ class HistoryWindow(Adw.ApplicationWindow):
         page.add_top_bar(self.search_bar)
         self.updating = Adw.Banner(title=UPDATING)
         page.add_top_bar(self.updating)
+        # How far the update has got, a thin bar under the banner, as a browser shows a page load.
+        self.update_progress = Gtk.ProgressBar(visible=False, css_classes=["osd"])
+        page.add_top_bar(self.update_progress)
         self.set_content(page)
         # GLib polls for a monitored file whose folder is missing; in one that exists it waits.
         store.data_dir().mkdir(parents=True, exist_ok=True)
@@ -1963,17 +1969,37 @@ class HistoryWindow(Adw.ApplicationWindow):
         log = store.data_dir() / "update.log"
         # The launcher writes over the file without truncating it: the last update's tail stays.
         log.unlink(missing_ok=True)
+        progress = store.data_dir() / "update.progress"
+        progress.unlink(missing_ok=True)
         launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDERR_MERGE)
         launcher.set_stdout_file_path(str(log))
+        launcher.setenv(UPDATE_PROGRESS, str(progress), True)  # noqa: FBT003 - GLib's signature
         command = launcher.spawnv([*MINUTAS, "update"])
         self.update_action.set_enabled(False)
         self.updating.set_revealed(True)
-        command.wait_async(None, self.updated, log)
+        self.update_progress.set_visible(True)
+        watch = GLib.timeout_add(UPDATE_PROGRESS_EVERY_MS, self.show_update_progress, progress)
+        command.wait_async(None, self.updated, log, watch)
 
-    def updated(self, command: Gio.Subprocess, result: Gio.AsyncResult, log: Path) -> None:
+    def show_update_progress(self, progress: Path) -> bool:
+        written = progress.read_text(encoding="utf-8") if progress.exists() else ""
+        view = window_view.updating(written)
+        self.updating.set_title(view.title)
+        if view.fraction is None:
+            self.update_progress.pulse()
+        else:
+            self.update_progress.set_fraction(view.fraction)
+        return GLib.SOURCE_CONTINUE
+
+    def updated(
+        self, command: Gio.Subprocess, result: Gio.AsyncResult, log: Path, watch: int
+    ) -> None:
         command.wait_finish(result)
+        GLib.source_remove(watch)
         self.update_action.set_enabled(True)
         self.updating.set_revealed(False)
+        self.updating.set_title(UPDATING)
+        self.update_progress.set_visible(False)
         exited_ok = command.get_successful()
         outcome = window_view.update(log.read_text(errors="replace"), exited_ok=exited_ok)
         dialog = Adw.AlertDialog(heading=outcome.heading, body=outcome.body, close_response="close")

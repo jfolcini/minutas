@@ -16,6 +16,7 @@ dependencies = [
 # The speech environment install.sh builds, where minutas.transcriber runs. An extra, not a
 # dependency group: deptry reads a group as development tools the package may not import.
 speech = [
+    "huggingface-hub>=2.4.0",
     "nemo-toolkit[asr]>=3.0.0",
     "omegaconf>=2.3.0",
     "pyannote-audio>=4",
@@ -102,6 +103,9 @@ ignore = [
 "src/minutas/transcriber.py" = [
     "PLC0415", # the speech stack is imported where it is used: the app and the tests lack it
 ]
+"src/minutas/speech_models.py" = [
+    "PLC0415", # huggingface_hub is imported where it is used: the app and the tests lack it
+]
 "tests/**" = [
     "INP001",  # tests are not a package (pytest --import-mode=importlib)
     "PLR2004", # literal expected values are the point of a test
@@ -117,6 +121,7 @@ include = ["src", "tests"]
 [tool.ty.analysis]
 # The speech stack lives in install.sh's environment, not in the development one.
 allowed-unresolved-imports = [
+    "huggingface_hub.**",
     "nemo.**",
     "omegaconf",
     "pyannote.**",
@@ -161,6 +166,7 @@ known_first_party = ["minutas"]
 
 # The speech extra is not installed where deptry runs, so it cannot look these up.
 [tool.deptry.package_module_name_map]
+huggingface-hub = "huggingface_hub"
 nemo-toolkit = "nemo"
 omegaconf = "omegaconf"
 pyannote-audio = "pyannote"
@@ -211,7 +217,7 @@ layers = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "the transcriber runs in the speech environment and shares no code with the app"
+name = "what runs in the speech environment shares no code with the app"
 type = "forbidden"
-source_modules = ["minutas.transcriber"]
+source_modules = ["minutas.transcriber", "minutas.speech_models"]
 forbidden_modules = ["minutas.*"]

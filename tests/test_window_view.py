@@ -13,6 +13,7 @@ from minutas.window_view import (
     SpeakerView,
     TrackView,
     UpdateView,
+    UpdatingView,
     agaric,
     clean_name,
     clock,
@@ -28,6 +29,7 @@ from minutas.window_view import (
     trash_refusal,
     unrecorded_failure,
     update,
+    updating,
 )
 
 STATUSES = ("queued", "running", "succeeded", "failed", "cancelled")
@@ -1537,3 +1539,32 @@ def test_a_failed_update_says_the_fix_it_was_given_last() -> None:
 
 def test_a_failed_update_that_said_nothing_says_so() -> None:
     assert update("", exited_ok=False).body == "minutas update stopped without saying why"
+
+
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        # Before install.sh's first step.
+        ("", UpdatingView("Updating Minutas…", None)),
+        (
+            '{"phase": "Speech environment"}\n',
+            UpdatingView("Updating Minutas: Speech environment", None),
+        ),
+        (
+            '{"phase": "Models", "percent": 42}\n',
+            UpdatingView("Updating Minutas: Models · 42%", 0.42),
+        ),
+        # From a newer install.sh that says more: what this window knows of it is shown.
+        (
+            '{"phase": "Models", "percent": 7, "remaining": "2 min"}',
+            UpdatingView("Updating Minutas: Models · 7%", 0.07),
+        ),
+        # Another shape altogether: only that it is updating.
+        ('{"step": 3}', UpdatingView("Updating Minutas…", None)),
+        ('{"phase": "Models", "percent": "42"}', UpdatingView("Updating Minutas…", None)),
+    ],
+)
+def test_while_an_update_runs_it_says_the_step_and_how_far_it_has_got(
+    written: str, shown: UpdatingView
+) -> None:
+    assert updating(written) == shown
