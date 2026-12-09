@@ -17,12 +17,11 @@ dependencies = [
 # dependency group: deptry reads a group as development tools the package may not import.
 speech = [
     "huggingface-hub>=2.4.0",
-    "nemo-toolkit[asr]>=3.0.0",
-    "omegaconf>=2.3.0",
     "pyannote-audio>=4",
     "silero-vad>=6.2.3",
     "soundfile>=0.14.0",
     "torch>=2.15.0",
+    "transformers>=5.27.0",
 ]
 
 [project.scripts]
@@ -122,12 +121,11 @@ include = ["src", "tests"]
 # The speech stack lives in install.sh's environment, not in the development one.
 allowed-unresolved-imports = [
     "huggingface_hub.**",
-    "nemo.**",
-    "omegaconf",
     "pyannote.**",
     "silero_vad",
     "soundfile",
     "torch.**",
+    "transformers",
 ]
 
 [tool.ty.rules]
@@ -167,12 +165,11 @@ known_first_party = ["minutas"]
 # The speech extra is not installed where deptry runs, so it cannot look these up.
 [tool.deptry.package_module_name_map]
 huggingface-hub = "huggingface_hub"
-nemo-toolkit = "nemo"
-omegaconf = "omegaconf"
 pyannote-audio = "pyannote"
 silero-vad = "silero_vad"
 soundfile = "soundfile"
 torch = "torch"
+transformers = "transformers"
 
 [tool.deptry.per_rule_ignores]
 # PyGObject is Ubuntu's own (python3-gi, an install.sh system package): the window runs on the

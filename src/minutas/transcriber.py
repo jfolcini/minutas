@@ -1,12 +1,12 @@
 """Writes a recording's transcript.json from its two tracks; runs in the speech environment.
 
-    <speech-python> -P transcriber.py <recording-folder> [--words <file>]
+    <speech-python> -P transcriber.py <recording-folder>
 
 Silero VAD finds the speech on each track. The mic's is mine; pyannote community-1 says whose
 each stretch of the call's is. A speaker's consecutive stretches merge into turns of up to
-MAX_TURN_SECONDS, and Parakeet transcribes each turn alone, because it detects the language per
-input. pyannote runs in a process of its own, so all it took is given back before Parakeet,
-the heavy one, loads.
+MAX_TURN_SECONDS, and Cohere Transcribe transcribes each turn alone, because it detects the
+language per input. pyannote runs in a process of its own, so all it took is given back before
+Cohere Transcribe, the heavy one, loads.
 
 transcript.json lists the turns that have words, in time order:
 
@@ -29,15 +29,12 @@ import this module without it.
 """
 
 import argparse
-import gc
 import itertools
 import json
 import math
 import multiprocessing
 import os
-import shutil
 import sys
-import tarfile
 import tempfile
 from collections.abc import Callable, Iterable, Sequence, Sized
 from concurrent.futures import ProcessPoolExecutor
@@ -58,10 +55,12 @@ MIC, CALL = "mic.opus", "call.opus"
 ME = "Me"
 # Whose the call's speech is when pyannote heard nobody on it.
 UNHEARD = "unheard"
-PARAKEET = "nvidia/parakeet-tdt-0.6b-v3"
+COHERE = "CohereLabs/cohere-transcribe-2.0"
 PYANNOTE = "pyannote/speaker-diarization-community-1"
-# NeMo's weight for the boosted phrases. Higher, it starts writing them where nobody said them.
-BOOSTING_WEIGHT = 1.0
+# Under four seconds Cohere Transcribe's language detection slips, answering a "Sí" in Korean;
+# a turn that short is told the meetings' language instead.
+SHORT_TURN_SAMPLES = 4 * SAMPLE_RATE
+SHORT_TURN_LANGUAGE = "es"
 FINDING_SPEECH = {MIC: "finding speech on the microphone", CALL: "finding speech on the call"}
 IDENTIFYING_SPEAKERS = "identifying speakers"
 TRANSCRIBING = "transcribing"
@@ -126,7 +125,7 @@ def assign_speakers(spans: Iterable[tuple[int, int]], heard: Iterable[Turn]) -> 
 def merge_turns(segments: Iterable[Turn]) -> list[Turn]:
     """Joins a speaker's segments into turns until someone else starts or the turn is full.
 
-    Short words alone ("dale", "OK") flip Parakeet's language detection; inside a turn they don't.
+    Short words alone ("dale", "OK") flip the language detection; inside a turn they don't.
     """
     turns: list[Turn] = []
     for segment in sorted(segments, key=lambda segment: segment.start):
@@ -174,46 +173,18 @@ def report(phase: str, done: int, total: int) -> None:
     sys.stdout.flush()
 
 
-def read_words(path: Path | None) -> list[str]:
-    if path is None:
-        return []
-    lines = path.read_text(encoding="utf-8").splitlines()
-    return [line.strip() for line in lines if line.strip()]
-
-
 def model_file(repository: str, file: str) -> Path:
     """A model's file at the revision install.sh pins, from the list it writes when done."""
     models = Path.home() / ".cache" / "minutas" / "models"
     revisions = models / "revisions"
     fetched = revisions.read_text(encoding="utf-8").splitlines() if revisions.is_file() else []
-    for listed, revision, _ in (line.split() for line in fetched):
+    for listed, revision, *_patterns in (line.split() for line in fetched):
         if listed == repository:
             snapshot = models / f"models--{repository.replace('/', '--')}" / "snapshots" / revision
             for found in snapshot.glob(file):
                 return found
     msg = f"{repository} not found in ~/.cache/minutas/models; run install.sh"
     raise TranscriberError(msg)
-
-
-def unpacked(archive: Path) -> Path:
-    """The archive's folder beside it, in its revision's snapshot, unpacked the first time.
-
-    Given the archive itself, NeMo unpacks the whole model to disk again on every load.
-    """
-    folder = archive.with_suffix("")
-    if not folder.is_dir():
-        # Renamed once whole, so an unpack stopped half-way leaves no folder that looks done;
-        # the next one writes every file again over what it left.
-        partial = folder.with_name(f"{folder.name}.partial")
-        try:
-            with tarfile.open(archive) as tar:
-                tar.extractall(partial, filter="data")
-        except BaseException:
-            # On a disk that filled, what it left would keep it full for the next recording.
-            shutil.rmtree(partial, ignore_errors=True)
-            raise
-        partial.rename(folder)
-    return folder
 
 
 def write_transcript(folder: Path, transcript: Sequence[Segment]) -> None:
@@ -326,38 +297,22 @@ def diarize(pipeline_file: Path, call: Path) -> list[Turn]:
     ]
 
 
-def recognize(
-    weights: Path, folder: Path, turns: Sequence[Turn], words: Sequence[str]
-) -> list[str]:
-    """Each turn's text from Parakeet, with the words boosted."""
+def recognize(model: Path, folder: Path, turns: Sequence[Turn]) -> list[str]:
+    """Each turn's text from Cohere Transcribe, its model's files in that folder."""
     # Said before the model loads, which takes a while.
     report(TRANSCRIBING, 0, len(turns))
     import soundfile
-    import torch.utils.serialization
-    from nemo.collections.asr.models import ASRModel
-    from nemo.core.connectors.save_restore_connector import SaveRestoreConnector
-    from omegaconf import open_dict
+    import torch
+    from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
 
-    checkpoint = unpacked(weights)
-    connector = SaveRestoreConnector()
-    connector.model_extracted_dir = str(checkpoint)
-    # Read into memory, the checkpoint would sit beside the model it fills: twice the model.
-    torch.utils.serialization.config.load.mmap = True
-    model = ASRModel.restore_from(
-        str(checkpoint), map_location="cpu", save_restore_connector=connector
-    )
-    # NeMo leaves the checkpoint in a reference cycle.
-    gc.collect()
-    if words:
-        decoding = model.cfg.decoding
-        with open_dict(decoding):
-            decoding.greedy.boosting_tree = {"key_phrases_list": list(words)}
-            decoding.greedy.boosting_tree_alpha = BOOSTING_WEIGHT
-        model.change_decoding_strategy(decoding)
+    processor = AutoProcessor.from_pretrained(model)
+    # In the type they are stored in, the weights stay mapped from their file instead of copied
+    # into memory: under the worker's limit the kernel can drop them and read them again.
+    recognizer = AutoModelForSpeechSeq2Seq.from_pretrained(model, dtype=torch.bfloat16)
     texts: list[str] = []
-    # oneDNN keeps a compiled kernel per input length (up to 1024), so memory climbs with every
-    # new turn length; with it off memory stays flat, at no measured cost in speed or text.
-    with torch.inference_mode(), torch.backends.mkldnn.flags(enabled=False):
+    # oneDNN stays on: the kernels it keeps per turn length take memory that levels off, and
+    # without them bf16 runs many times slower.
+    with torch.inference_mode():
         for done, turn in enumerate(turns, 1):
             # Only this turn's audio is in memory, however long the meeting.
             clip, _ = soundfile.read(
@@ -366,13 +321,22 @@ def recognize(
                 stop=turn.end,
                 dtype="float32",
             )
-            texts.append(model.transcribe([clip], batch_size=1, verbose=False)[0].text)
+            short = turn.end - turn.start < SHORT_TURN_SAMPLES
+            request = processor.apply_transcription_request(
+                clip, language=SHORT_TURN_LANGUAGE if short else None
+            )
+            inputs = request.to(recognizer.device, dtype=recognizer.dtype)
+            said = recognizer.generate(**inputs)
+            [text] = processor.decode(
+                said, skip_special_tokens=True, audio_chunk_index=inputs["audio_chunk_index"]
+            )
+            texts.append(text)
             report(TRANSCRIBING, done, len(turns))
     return texts
 
 
-def transcribe(folder: Path, words: Sequence[str]) -> list[Segment]:
-    weights = model_file(PARAKEET, "*.nemo")
+def transcribe(folder: Path) -> list[Segment]:
+    model = model_file(COHERE, "config.json").parent
     pipeline = model_file(PYANNOTE, "config.yaml")
     speech = [Turn(ME, start, end) for start, end in find_speech(folder / MIC)]
     on_the_call = find_speech(folder / CALL)
@@ -394,7 +358,7 @@ def transcribe(folder: Path, words: Sequence[str]) -> list[Segment]:
     ]
     if not turns:
         return []
-    return segments(list(zip(turns, recognize(weights, folder, turns, words), strict=True)))
+    return segments(list(zip(turns, recognize(model, folder, turns), strict=True)))
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -403,10 +367,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         description="Writes transcript.json for a recording folder's mic.opus and call.opus.",
     )
     parser.add_argument("folder", type=Path, help="the recording's folder")
-    parser.add_argument("--words", type=Path, help="phrases to boost, one per line")
     args = parser.parse_args(argv)
     try:
-        transcript = transcribe(args.folder, read_words(args.words))
+        transcript = transcribe(args.folder)
     except TranscriberError as error:
         sys.stderr.write(f"{error}\n")
         return 1

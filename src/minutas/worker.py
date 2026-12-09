@@ -22,11 +22,10 @@ from typing import IO, TypedDict, cast
 
 from pydantic import ConfigDict, TypeAdapter, with_config
 
-from minutas import settings, store, transcriber
+from minutas import store, transcriber
 
 UNIT = "minutas-transcribe.service"
 ACTION = "transcribe"
-WORDS = "words.txt"
 INTERRUPTED = "interrupted"
 # Sent to every process of the unit: it ends the joiner or the transcriber, which take the
 # signal's default action, and leaves the worker, which handles it and goes on with the queue.
@@ -36,12 +35,11 @@ STOP_TRANSCRIBER = ["systemctl", "--user", "kill", f"--signal={CANCEL_SIGNAL.nam
 JOINER = [sys.executable, "-m", "minutas.join"]
 SPEECH_MISSING = "Speech environment not found; run install.sh"
 OUT_OF_MEMORY = "Transcription ran out of its memory limit"
-VOCABULARY_UNREADABLE = "Can't read the vocabulary {path}: fix it in Settings, or switch it off"
 # A runaway transcription is killed at its own limit instead of swapping the desktop to death,
 # and its run fails with OUT_OF_MEMORY. No MemoryHigh: below MemoryMax it throttles the process
 # so it never reaches the kill and the queue stalls behind it.
 MEMORY_LIMITS = ("MemoryMax=6G", "MemorySwapMax=512M")
-# What the worker's unit must see as its caller does: the data, the settings and the vocabularies.
+# What the worker's unit must see as its caller does: the data and the settings.
 FORWARDED_ENVIRONMENT = ("XDG_DATA_HOME", "XDG_CONFIG_HOME")
 # A worker that found the queue empty is gone, and one just started holds its lock, within a
 # fraction of a second.
@@ -74,45 +72,6 @@ def ended(run: store.Run, outcome: Outcome) -> store.Run:
 
 def speech_python() -> Path:
     return Path.home() / ".local" / "share" / "minutas" / "speech" / "bin" / "python"
-
-
-def glossary() -> Path:
-    config_home = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
-    return Path(config_home) / "minutas" / "glossary.txt"
-
-
-def vocabulary_dir() -> Path:
-    return glossary().parent / "vocabulary"
-
-
-def vocabulary_file(name: str) -> Path:
-    return glossary() if name == settings.GLOSSARY else vocabulary_dir() / f"{name}.txt"
-
-
-def vocabulary_names() -> list[str]:
-    """Every vocabulary's name but the glossary's, in alphabetical order."""
-    return settings.preset_names(vocabulary_dir(), ".txt")
-
-
-def vocabulary_words(file: Path) -> list[str]:
-    """Its words; none once it has been deleted."""
-    try:
-        return file.read_text(encoding="utf-8").splitlines()
-    except FileNotFoundError:
-        return []
-    except (OSError, UnicodeDecodeError):
-        raise WorkerError(VOCABULARY_UNREADABLE.format(path=file)) from None
-
-
-def word_list(recording_id: str) -> list[str]:
-    """The phrases the transcriber boosts, each once: the meeting's attendees, then the words of
-    the glossary and of every other vocabulary used, in alphabetical order, but those deleted."""
-    attendees = store.load_recording(recording_id).get("attendees", [])
-    used = settings.vocabularies()
-    names = [name for name in [settings.GLOSSARY, *vocabulary_names()] if name in used]
-    listed = [line for name in names for line in vocabulary_words(vocabulary_file(name))]
-    phrases = (phrase.strip() for phrase in [*attendees, *listed])
-    return list(dict.fromkeys(phrase for phrase in phrases if phrase))
 
 
 def open_worker_lock() -> IO[str]:
@@ -348,13 +307,6 @@ def transcribe(recording_id: str, index: int) -> Outcome:
     # environment's own with builds for Ubuntu's Python. -P keeps the file's own folder off the
     # path, where minutas.calendar would take the standard library's place.
     command = [str(python), "-P", transcriber.__file__, str(folder)]
-    try:
-        words = word_list(recording_id)
-    except WorkerError as error:
-        return failed(str(error))
-    if words:
-        (folder / WORDS).write_text("".join(f"{word}\n" for word in words), encoding="utf-8")
-        command += ["--words", str(folder / WORDS)]
     with store.lock():
         # Continue cancels the run before its recorder writes the parts again: read after that,
         # they would be joined, and deleted, while still being written.
