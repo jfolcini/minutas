@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from minutas import window_view
+from minutas import speech_models, window_view
 
 REPO = Path(__file__).resolve().parent.parent
 INSTALL_SH = REPO / "install.sh"
@@ -519,6 +519,28 @@ def test_extension_without_gnome_shell_stops_the_script(sandbox: Sandbox) -> Non
     assert not extension_dir(sandbox).exists()
 
 
+# --- Models ------------------------------------------------------------------------------------
+
+
+def test_models_are_fetched_by_the_clones_speech_models_in_the_speech_environment(
+    sandbox: Sandbox,
+) -> None:
+    sandbox.fake("secret-tool", "echo token")
+    speech_bin = sandbox.data / "minutas" / "speech" / "bin"
+    # As huggingface_hub does, it makes the cache folder it downloads into.
+    fetch = 'echo "HF_TOKEN=$HF_TOKEN" >>"$FAKE_LOG"; mkdir -p "$3"'
+    sandbox.fake("python", fetch, folder=speech_bin)
+    models = sandbox.home / ".cache" / "minutas" / "models"
+
+    result = sandbox.run("step_models")
+
+    assert (result.returncode, result.stderr) == (0, "")
+    assert result.stdout == f"Models: fetched the pinned revisions into {models}\n"
+    python, environment = sandbox.calls()[1:]
+    assert python.split()[:4] == ["python", "-P", speech_models.__file__, str(models)]
+    assert environment == "HF_TOKEN=token"
+
+
 # --- Summarizer --------------------------------------------------------------------------------
 
 
@@ -605,3 +627,48 @@ def test_the_summary_is_left_out_when_nothing_is_left_to_do(sandbox: Sandbox) ->
     assert result.stdout == (
         "GNOME extension: ok\nagaric-mcp: ok\nglab: ok\ngh: ok\nSummarizer: ok\n"
     )
+
+
+# --- Update Minutas's progress -----------------------------------------------------------------
+
+# Each step's name, in the order main runs them, as its own line in the log names it.
+STEP_NAMES = {
+    "step_system_packages": "System packages",
+    "step_uv": "uv",
+    "step_speech_environment": "Speech environment",
+    "step_app": "App",
+    "step_gnome_extension": "GNOME extension",
+    "step_huggingface_token": "Hugging Face token",
+    "step_models": "Models",
+    "step_agaric_mcp": "agaric-mcp",
+    "step_glab": "glab",
+    "step_gh": "gh",
+    "step_summarizer": "Summarizer",
+}
+
+
+def test_under_update_minutas_each_step_is_named_where_the_window_reads_it_before_it_runs(
+    sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    progress = sandbox.home / "update.progress"
+    monkeypatch.setenv("MINUTAS_UPDATE_PROGRESS", str(progress))
+    # Every step only says what the window would read while it runs.
+    steps = "; ".join(f'{step}() {{ cat "$MINUTAS_UPDATE_PROGRESS"; }}' for step in STEP_NAMES)
+
+    result = sandbox.run(f"{steps}; summary() {{ :; }}; main")
+
+    assert (result.returncode, result.stderr) == (0, "")
+    assert result.stdout.splitlines() == [f'{{"phase": "{name}"}}' for name in STEP_NAMES.values()]
+    # Written whole, by a rename: nothing half-written is left beside it.
+    assert sorted(path.name for path in sandbox.home.iterdir()) == ["update.progress"]
+
+
+def test_in_a_terminal_the_steps_run_without_naming_themselves_anywhere(
+    sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("MINUTAS_UPDATE_PROGRESS", raising=False)
+
+    result = sandbox.run("step() { echo ran; }; run_step uv step")
+
+    assert (result.returncode, result.stdout) == (0, "ran\n")
+    assert list(sandbox.home.iterdir()) == []
