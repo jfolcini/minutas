@@ -1,8 +1,10 @@
 """Fetches the speech models install.sh pins into its model cache; runs in the speech environment.
 
-    <speech-python> -P speech_models.py <cache> "<repository> <revision> <pattern>"...
+    <speech-python> -P speech_models.py <cache> "<repository> <revision> <pattern>..."...
 
-Each model is the files of its Hugging Face repository at that revision that match the pattern.
+Each model is the files of its Hugging Face repository at that revision that match one of its
+patterns. Once they are all there, it deletes the cache's other repositories: models Minutas no
+longer pins.
 Under Update Minutas, which names a file in MINUTAS_UPDATE_PROGRESS, it writes there how much of
 the download is done each time the whole percent changes, as the window reads it:
 
@@ -18,6 +20,7 @@ import contextlib
 import fnmatch
 import json
 import os
+import shutil
 import sys
 import threading
 from collections.abc import Iterable, Mapping, Sequence
@@ -34,12 +37,18 @@ EVERY_SECONDS = 1.0
 class Model:
     repository: str
     revision: str
-    pattern: str
+    patterns: tuple[str, ...]
 
 
 def cached(cache: Path, repository: str) -> Path:
     """The repository's folder in a Hugging Face cache."""
     return cache / f"models--{repository.replace('/', '--')}"
+
+
+def unpinned(cache: Path, models: Iterable[Model]) -> list[Path]:
+    """The cache's repository folders that hold none of the models."""
+    pinned = {cached(cache, model.repository) for model in models}
+    return sorted(folder for folder in cache.glob("models--*") if folder not in pinned)
 
 
 def to_fetch(cache: Path, model: Model, sizes: Mapping[str, int]) -> int:
@@ -48,7 +57,8 @@ def to_fetch(cache: Path, model: Model, sizes: Mapping[str, int]) -> int:
     return sum(
         size
         for name, size in sizes.items()
-        if fnmatch.fnmatch(name, model.pattern) and not (snapshot / name).exists()
+        if any(fnmatch.fnmatch(name, pattern) for pattern in model.patterns)
+        and not (snapshot / name).exists()
     )
 
 
@@ -99,8 +109,8 @@ def main(argv: Sequence[str]) -> None:
     cache = Path(argv[0])
     models = []
     for spec in argv[1:]:
-        repository, revision, pattern = spec.split()
-        models.append(Model(repository, revision, pattern))
+        repository, revision, *patterns = spec.split()
+        models.append(Model(repository, revision, tuple(patterns)))
     progress = os.environ.get(PROGRESS)
     total = 0
     if progress is not None:
@@ -125,7 +135,7 @@ def main(argv: Sequence[str]) -> None:
                     repo_id=model.repository,
                     revision=model.revision,
                     cache_dir=cache,
-                    allow_patterns=model.pattern,
+                    allow_patterns=list(model.patterns),
                 )
             except GatedRepoError:
                 sys.exit(refused(model.repository))
@@ -133,6 +143,9 @@ def main(argv: Sequence[str]) -> None:
         stop.set()
         if watcher is not None:
             watcher.join()
+    # A model left behind keeps its gigabytes on the disk for good.
+    for folder in unpinned(cache, models):
+        shutil.rmtree(folder)
 
 
 if __name__ == "__main__":

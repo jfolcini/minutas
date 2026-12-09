@@ -36,7 +36,7 @@ extension_files=(metadata.json extension.js status.js)
 models_dir=$HOME/.cache/minutas/models
 # Hugging Face repository, commit, and the files the speech stack loads.
 models=(
-  "nvidia/parakeet-tdt-0.6b-v3 541d1f99c6b0c3cd0b11a95167540bb8edefd82b *.nemo"
+  "CohereLabs/cohere-transcribe-2.0 48365bd792a8542f8a833ee468c261106a9dc80d *.json *.jinja model.safetensors"
   "pyannote/speaker-diarization-community-1 3533c8cf8e369892e6b79ff1bf80f7b0286a54ee *"
 )
 token_attributes=(service minutas username huggingface)
@@ -227,7 +227,7 @@ step_huggingface_token() {
 
 # The list is copied in only once every download finished: snapshot_download's offline check
 # accepts the README-only snapshot folder that a refused gated download leaves behind. The
-# transcriber finds Parakeet through it.
+# transcriber finds the models through it.
 step_models() {
   local revisions=$models_dir/revisions
   if printf '%s\n' "${models[@]}" | cmp -s - "$revisions"; then

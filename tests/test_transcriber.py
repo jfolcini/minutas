@@ -1,8 +1,6 @@
 import builtins
 import contextlib
 import functools
-import gc
-import io
 import itertools
 import json
 import multiprocessing
@@ -10,10 +8,8 @@ import os
 import pickle
 import subprocess
 import sys
-import tarfile
 import tracemalloc
 import types
-import weakref
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from concurrent.futures import Future
 from concurrent.futures.process import BrokenProcessPool
@@ -37,19 +33,16 @@ from minutas.transcriber import (
     merge_turns,
     model_file,
     number_speakers,
-    read_words,
     segments,
     write_transcript,
 )
 
 SECOND = SAMPLE_RATE
-REVISION = "541d1f99c6b0c3cd0b11a95167540bb8edefd82b"
-PARAKEET = "nvidia/parakeet-tdt-0.6b-v3"
+REVISION = "48365bd792a8542f8a833ee468c261106a9dc80d"
+COHERE = "CohereLabs/cohere-transcribe-2.0"
 PYANNOTE = "pyannote/speaker-diarization-community-1"
-PARAKEET_NOT_FOUND = f"{PARAKEET} not found in ~/.cache/minutas/models; run install.sh"
+COHERE_NOT_FOUND = f"{COHERE} not found in ~/.cache/minutas/models; run install.sh"
 PYANNOTE_NOT_FOUND = f"{PYANNOTE} not found in ~/.cache/minutas/models; run install.sh"
-# Parakeet's archive in miniature: the files NeMo loads it from.
-CHECKPOINT = {"model_config.yaml": b"config", "model_weights.ckpt": b"weights"}
 
 
 def me(start: float, end: float) -> Turn:
@@ -323,70 +316,44 @@ def test_new_words_in_a_turn_leave_every_speakers_number_alone() -> None:
     assert [segment["speaker"] for segment in after] == ["Speaker 1", "Speaker 2", "Speaker 3"]
 
 
-def test_words_are_one_phrase_per_line_without_blank_lines(tmp_path: Path) -> None:
-    words = tmp_path / "glossary.txt"
-    words.write_text("Añatuya\n\n  deploy  \n\t\nJavier Folcini\n", encoding="utf-8")
-
-    assert read_words(words) == ["Añatuya", "deploy", "Javier Folcini"]
-
-
-def test_no_words_file_means_no_words() -> None:
-    assert read_words(None) == []
-
-
-def test_a_words_file_that_is_not_there_is_an_error(tmp_path: Path) -> None:
-    with pytest.raises(FileNotFoundError):
-        read_words(tmp_path / "glossary.txt")
-
-
 @pytest.fixture
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("HOME", str(tmp_path))
     return tmp_path
 
 
-def pack(files: Mapping[str, bytes]) -> bytes:
-    archive = io.BytesIO()
-    with tarfile.open(fileobj=archive, mode="w") as tar:
-        for name, data in files.items():
-            member = tarfile.TarInfo(f"./{name}")
-            member.size = len(data)
-            tar.addfile(member, io.BytesIO(data))
-    return archive.getvalue()
-
-
 def install_models(home: Path, revisions: str | None = None) -> tuple[Path, Path]:
-    """Parakeet's weights and pyannote's pipeline, as install.sh leaves them."""
+    """Cohere Transcribe's config and pyannote's pipeline, as install.sh leaves them."""
     models = home / ".cache" / "minutas" / "models"
-    parakeet = models / "models--nvidia--parakeet-tdt-0.6b-v3" / "snapshots" / REVISION
-    parakeet.mkdir(parents=True)
-    (parakeet / "parakeet-tdt-0.6b-v3.nemo").write_bytes(pack(CHECKPOINT))
+    cohere = models / "models--CohereLabs--cohere-transcribe-2.0" / "snapshots" / REVISION
+    cohere.mkdir(parents=True)
+    (cohere / "config.json").write_text("{}")
     pyannote = models / "models--pyannote--speaker-diarization-community-1/snapshots/3533c8cf"
     pyannote.mkdir(parents=True)
     (pyannote / "config.yaml").write_bytes(b"pipeline")
     (models / "revisions").write_text(
         revisions
         if revisions is not None
-        else f"{PYANNOTE} 3533c8cf *\n{PARAKEET} {REVISION} *.nemo\n",
+        else f"{PYANNOTE} 3533c8cf *\n{COHERE} {REVISION} *.json *.jinja model.safetensors\n",
         encoding="utf-8",
     )
-    return parakeet / "parakeet-tdt-0.6b-v3.nemo", pyannote / "config.yaml"
+    return cohere / "config.json", pyannote / "config.yaml"
 
 
 def test_model_file_is_in_the_pinned_revision_install_sh_fetched(home: Path) -> None:
-    weights, pipeline = install_models(home)
+    config, pipeline = install_models(home)
 
-    assert model_file(PARAKEET, "*.nemo") == weights
+    assert model_file(COHERE, "config.json") == config
     assert model_file(PYANNOTE, "config.yaml") == pipeline
 
 
 def test_model_file_ignores_a_snapshot_of_another_revision(home: Path) -> None:
-    install_models(home, revisions=f"{PARAKEET} 0000000 *.nemo\n")
+    install_models(home, revisions=f"{COHERE} 0000000 *.json\n")
 
     with pytest.raises(TranscriberError) as error:
-        model_file(PARAKEET, "*.nemo")
+        model_file(COHERE, "config.json")
 
-    assert str(error.value) == PARAKEET_NOT_FOUND
+    assert str(error.value) == COHERE_NOT_FOUND
 
 
 @pytest.mark.parametrize("revisions", ["", f"{PYANNOTE} 3533c8cf *\n"])
@@ -394,28 +361,28 @@ def test_model_file_needs_the_model_among_the_fetched_revisions(home: Path, revi
     install_models(home, revisions=revisions)
 
     with pytest.raises(TranscriberError) as error:
-        model_file(PARAKEET, "*.nemo")
+        model_file(COHERE, "config.json")
 
-    assert str(error.value) == PARAKEET_NOT_FOUND
+    assert str(error.value) == COHERE_NOT_FOUND
 
 
 def test_model_file_needs_install_sh_to_have_finished(home: Path) -> None:
     (install_models(home)[0].parents[3] / "revisions").unlink()
 
     with pytest.raises(TranscriberError) as error:
-        model_file(PARAKEET, "*.nemo")
+        model_file(COHERE, "config.json")
 
-    assert str(error.value) == PARAKEET_NOT_FOUND
+    assert str(error.value) == COHERE_NOT_FOUND
 
 
 def test_model_file_needs_the_file(home: Path) -> None:
-    weights, pipeline = install_models(home)
-    weights.unlink()
+    config, pipeline = install_models(home)
+    config.unlink()
     pipeline.unlink()
 
     with pytest.raises(TranscriberError) as error:
-        model_file(PARAKEET, "*.nemo")
-    assert str(error.value) == PARAKEET_NOT_FOUND
+        model_file(COHERE, "config.json")
+    assert str(error.value) == COHERE_NOT_FOUND
 
     with pytest.raises(TranscriberError) as error:
         model_file(PYANNOTE, "config.yaml")
@@ -475,11 +442,11 @@ def test_transcript_arrives_whole_by_a_rename_inside_the_folder(
 WINDOW = 512
 # What is said on each track of the fake recording, in seconds from its start. Every time is a
 # multiple of four seconds, which is a whole number of VAD windows.
-SPOKEN = {
+SPOKEN: dict[str, dict[tuple[float, float], str]] = {
     "mic.opus": {(20, 24): "CI is green since this morning.", (60, 64): "Dale."},
     "call.opus": {(4, 8): "", (12, 16): "", (28, 40): "", (44, 52): ""},
 }
-# Whom pyannote hears on the call. SPEAKER_00 says nothing Parakeet makes words of, yet keeps
+# Whom pyannote hears on the call. SPEAKER_00 says nothing Cohere makes words of, yet keeps
 # the number of their first turn; the last stretch is two people's.
 HEARD = [
     (4.0, 16.0, "SPEAKER_01"),
@@ -487,7 +454,7 @@ HEARD = [
     (44.0, 47.0, "SPEAKER_02"),
     (49.0, 52.0, "SPEAKER_01"),
 ]
-# What Parakeet makes of the turns that are not one stretch: two merged, and one cut in two.
+# What Cohere makes of the turns that are not one stretch: two merged, and one cut in two.
 TURNS = {
     ("call.opus", 4, 16): "Arrancamos con el release.",
     ("call.opus", 44, 48): "Sí, dale.",
@@ -509,8 +476,17 @@ def transcript(folder: Path) -> object:
     return json.loads((folder / "transcript.json").read_text(encoding="utf-8"))
 
 
-class Checkpoint:
-    itself: "Checkpoint"
+class Request:
+    """What Cohere's processor makes of a turn's audio, for the model's device and type."""
+
+    def __init__(self, clip: list[float], language: str | None) -> None:
+        self.clip = clip
+        self.language = language
+        self.moved_to: tuple[str, str] | None = None
+
+    def to(self, device: str, *, dtype: str) -> dict[str, object]:
+        self.moved_to = (device, dtype)
+        return {"input_features": self, "audio_chunk_index": [0]}
 
 
 class CallAudio:
@@ -593,20 +569,19 @@ class FakePipeline:
 
 
 class FakeSpeechStack:
-    """Stands in for soundfile, torch, silero_vad, pyannote, NeMo and omegaconf; records their use.
+    """Stands in for soundfile, torch, silero_vad, pyannote and transformers; records their use.
 
     A track's audio is its speech itself: a window is all ones where someone speaks.
     """
 
     def __init__(self) -> None:
-        self.spoken: dict[str, dict[tuple[int, int], str]] = SPOKEN
+        self.spoken: dict[str, dict[tuple[float, float], str]] = SPOKEN
         self.heard: list[tuple[float, float, str]] = HEARD
         self.seconds = 68
         self.opened: list[str] = []
         self.block_settings: list[dict[str, object]] = []
         self.torch_threads = 8
         self.inference = False
-        self.onednn = True
         self.inference_in_vad: set[bool] = set()
         self.threads_in_vad: set[int] = set()
         self.silero_imported = False
@@ -619,16 +594,10 @@ class FakeSpeechStack:
         self.apart = False
         self.diarizations: list[dict[str, object]] = []
         self.whole_reads: list[tuple[str, str]] = []
-        self.restored: list[tuple[Path, str, dict[str, bytes]]] = []
-        self.apart_when_parakeet_loads: bool | None = None
-        self.traced_when_parakeet_loads = 0
-        self.load_config = types.SimpleNamespace(mmap=False)
-        self.checkpoint_mapped = False
-        self.checkpoint: weakref.ref[Checkpoint] = weakref.ref(Checkpoint())
-        self.decoding = types.SimpleNamespace(
-            strategy="greedy_batch", greedy=types.SimpleNamespace()
-        )
-        self.decoding_changes: list[object] = []
+        self.processors: list[Path] = []
+        self.loaded: list[tuple[Path, str]] = []
+        self.apart_when_cohere_loads: bool | None = None
+        self.traced_when_cohere_loads = 0
         self.reads: list[tuple[str, int, int, str]] = []
         self.clip: list[float] = []
         self.transcriptions: list[dict[str, object]] = []
@@ -681,12 +650,6 @@ class FakeSpeechStack:
         yield
         self.inference = False
 
-    @contextlib.contextmanager
-    def mkldnn_flags(self, *, enabled: bool) -> Generator[None]:
-        self.onednn = enabled
-        yield
-        self.onednn = True
-
     # silero_vad
 
     def load_silero_vad(self) -> "FakeSpeechStack":
@@ -732,58 +695,49 @@ class FakeSpeechStack:
         self.pipelines.append(checkpoint)
         return FakePipeline(self)
 
-    # NeMo
+    # transformers: the stack is Cohere's processor and its model
 
-    def restore_from(
-        self,
-        path: str,
-        *,
-        map_location: str,
-        save_restore_connector: types.SimpleNamespace | None = None,
-    ) -> "FakeSpeechStack":
-        # As NeMo does: the files of the unpacked folder its connector names, if it is there;
-        # without one, the archive, unpacked into a temporary folder.
-        unpacked = Path(
-            path if save_restore_connector is None else save_restore_connector.model_extracted_dir
-        )
-        files = {file.name: file.read_bytes() for file in unpacked.glob("*")}
-        self.restored.append((unpacked, map_location, files))
-        self.apart_when_parakeet_loads = self.apart
-        if tracemalloc.is_tracing():
-            self.traced_when_parakeet_loads, _ = tracemalloc.get_traced_memory()
-            tracemalloc.reset_peak()
-        self.checkpoint_mapped = self.load_config.mmap
-        # As NeMo does, the checkpoint outlives the call in a reference cycle.
-        checkpoint = Checkpoint()
-        checkpoint.itself = checkpoint
-        self.checkpoint = weakref.ref(checkpoint)
+    def processor(self, folder: Path) -> "FakeSpeechStack":
+        self.processors.append(folder)
         return self
 
-    @property
-    def cfg(self) -> types.SimpleNamespace:
-        return types.SimpleNamespace(decoding=self.decoding)
+    def model(self, folder: Path, *, dtype: str) -> "FakeSpeechStack":
+        self.loaded.append((folder, dtype))
+        self.apart_when_cohere_loads = self.apart
+        if tracemalloc.is_tracing():
+            self.traced_when_cohere_loads, _ = tracemalloc.get_traced_memory()
+            tracemalloc.reset_peak()
+        return self
 
-    def change_decoding_strategy(self, decoding: object) -> None:
-        self.decoding_changes.append(decoding)
+    device = "cpu"
+    dtype = "bfloat16"
 
-    def transcribe(
-        self, clips: list[list[float]], **settings: object
-    ) -> list[types.SimpleNamespace]:
-        assert len(clips) == 1
-        assert clips[0] is self.clip
+    def apply_transcription_request(self, clip: list[float], *, language: str | None) -> Request:
+        assert clip is self.clip
+        return Request(clip, language)
+
+    def generate(
+        self, *, input_features: Request, audio_chunk_index: list[int]
+    ) -> tuple[str, int, int]:
+        assert audio_chunk_index == [0]
         track, start, stop, _ = self.reads[-1]
         self.transcriptions.append(
             {
-                **settings,
+                "language": input_features.language,
+                "moved to": input_features.moved_to,
                 "threads": self.torch_threads,
                 "inference": self.inference,
-                "oneDNN": self.onednn,
-                "checkpoint in memory": self.checkpoint() is not None,
             }
         )
+        return track, start, stop
+
+    def decode(
+        self, said: tuple[str, int, int], *, skip_special_tokens: bool, audio_chunk_index: list[int]
+    ) -> list[str]:
+        assert (skip_special_tokens, audio_chunk_index) == (True, [0])
+        track, start, stop = said
         turn = (start // SECOND, stop // SECOND)
-        text = TURNS.get((track, *turn)) or self.spoken[track].get(turn, "Palabra.")
-        return [types.SimpleNamespace(text=text)]
+        return [TURNS.get((track, *turn)) or self.spoken[track].get(turn, "Palabra.")]
 
 
 @pytest.fixture
@@ -792,7 +746,6 @@ def stack(monkeypatch: pytest.MonkeyPatch) -> FakeSpeechStack:
     # The transcriber changes it in this very process; as it was again when the test ends.
     monkeypatch.setenv("PYANNOTE_METRICS_ENABLED", "true")
     monkeypatch.setattr(transcriber, "ProcessPoolExecutor", fake.process_pool)
-    serialization = types.SimpleNamespace(config=types.SimpleNamespace(load=fake.load_config))
     modules = {
         "soundfile": {"SoundFile": fake.sound_file, "read": fake.read},
         "torch": {
@@ -803,31 +756,18 @@ def stack(monkeypatch: pytest.MonkeyPatch) -> FakeSpeechStack:
             "any": lambda masks: any(any(mask) for mask in masks),
             "full": lambda shape, value: types.SimpleNamespace(numpy=lambda: (shape, value)),
             "nan": "not a number",
-            "backends": types.SimpleNamespace(
-                mkldnn=types.SimpleNamespace(flags=fake.mkldnn_flags)
-            ),
-            "utils": types.SimpleNamespace(serialization=serialization),
+            "bfloat16": "bfloat16",
         },
-        "torch.utils": {},
-        "torch.utils.serialization": {},
         "silero_vad": {
             "load_silero_vad": fake.load_silero_vad,
             "get_speech_timestamps_from_probs": fake.get_speech_timestamps_from_probs,
         },
         "pyannote": {},
         "pyannote.audio": {"Pipeline": types.SimpleNamespace(from_pretrained=fake.from_pretrained)},
-        "nemo": {},
-        "nemo.collections": {},
-        "nemo.collections.asr": {},
-        "nemo.collections.asr.models": {
-            "ASRModel": types.SimpleNamespace(restore_from=fake.restore_from)
+        "transformers": {
+            "AutoProcessor": types.SimpleNamespace(from_pretrained=fake.processor),
+            "AutoModelForSpeechSeq2Seq": types.SimpleNamespace(from_pretrained=fake.model),
         },
-        "nemo.core": {},
-        "nemo.core.connectors": {},
-        "nemo.core.connectors.save_restore_connector": {
-            "SaveRestoreConnector": types.SimpleNamespace
-        },
-        "omegaconf": {"open_dict": contextlib.nullcontext},
     }
     for name, attributes in modules.items():
         module = types.ModuleType(name)
@@ -868,46 +808,15 @@ def recording(tmp_path: Path) -> Path:
 def test_main_writes_who_said_what_in_time_order(
     home: Path, stack: FakeSpeechStack, recording: Path
 ) -> None:
-    weights, pipeline = install_models(home)
+    config, pipeline = install_models(home)
 
     assert main([str(recording)]) == 0
 
     assert transcript(recording) == SEGMENTS
     assert stack.pipelines == [pipeline]
-    # Beside the archive, in its revision's snapshot: a new revision is unpacked anew.
-    assert stack.restored == [(weights.parent / "parakeet-tdt-0.6b-v3", "cpu", CHECKPOINT)]
-    assert stack.decoding_changes == []
-
-
-def test_later_transcriptions_load_the_unpacked_folder_as_it_is(
-    home: Path, stack: FakeSpeechStack, recording: Path
-) -> None:
-    weights, _ = install_models(home)
-    main([str(recording)])
-    unpacked = weights.parent / "parakeet-tdt-0.6b-v3"
-    # A folder already there is loaded as it is, never unpacked over.
-    (unpacked / "model_config.yaml").write_bytes(b"changed")
-
-    assert main([str(recording)]) == 0
-
-    assert stack.restored[1] == (unpacked, "cpu", {**CHECKPOINT, "model_config.yaml": b"changed"})
-
-
-def test_an_unpack_that_fails_half_way_leaves_nothing_behind(
-    home: Path, stack: FakeSpeechStack, recording: Path
-) -> None:
-    weights, _ = install_models(home)
-    # Its second file would land outside the folder: the unpack stops there, the first one out.
-    weights.write_bytes(pack({"model_config.yaml": b"config", "../model_weights.ckpt": b"w"}))
-    with pytest.raises(tarfile.OutsideDestinationError):
-        main([str(recording)])
-    # On a disk that filled, what it left would keep it full.
-    assert [path.name for path in weights.parent.iterdir()] == [weights.name]
-    weights.write_bytes(pack(CHECKPOINT))
-
-    assert main([str(recording)]) == 0
-
-    assert stack.restored == [(weights.parent / "parakeet-tdt-0.6b-v3", "cpu", CHECKPOINT)]
+    # Its pinned revision's snapshot, in the type its weights are stored in.
+    assert stack.processors == [config.parent]
+    assert stack.loaded == [(config.parent, "bfloat16")]
 
 
 def test_speech_is_found_window_by_window_in_pieces_within_the_turn_limit(
@@ -966,12 +875,12 @@ def test_speaker_detection_killed_at_the_memory_limit_says_so(
 
     assert capsys.readouterr().err == "Speaker detection ran out of its memory limit\n"
     assert not (recording / "transcript.json").exists()
-    assert stack.restored == []
+    assert stack.loaded == []
 
 
 class Stdout:
     """Stands in for stdout: keeps each line once flushed, with how much work the speech stack
-    had done by then, in VAD windows and Parakeet turns."""
+    had done by then, in VAD windows and transcribed turns."""
 
     def __init__(self, stack: FakeSpeechStack) -> None:
         self.stack = stack
@@ -1014,7 +923,7 @@ def test_each_phase_says_how_far_it_has_got_a_flushed_line_at_a_time(
         ("identifying speakers", 0, 2, (2 * windows, 0)),
         ("identifying speakers", 1, 2, (2 * windows, 0)),
         ("identifying speakers", 2, 2, (2 * windows, 0)),
-        # From before Parakeet loads, then after each turn.
+        # From before Cohere loads, then after each turn.
         *(("transcribing", done, 6, (2 * windows, done)) for done in range(7)),
     ]
     assert stdout.unflushed == ""
@@ -1100,7 +1009,7 @@ def test_a_batch_in_which_anyone_speaks_goes_to_the_model_whole() -> None:
     assert model.embedded == [("chunk", [*SILENT, *VOICED])]
 
 
-def test_pyannote_runs_in_a_process_of_its_own_that_ends_before_parakeet_loads(
+def test_pyannote_runs_in_a_process_of_its_own_that_ends_before_cohere_loads(
     home: Path, stack: FakeSpeechStack, recording: Path
 ) -> None:
     install_models(home)
@@ -1114,10 +1023,10 @@ def test_pyannote_runs_in_a_process_of_its_own_that_ends_before_parakeet_loads(
         *("mic.opus", "closed", "call.opus", "closed"),
         *("process started", "process ended"),
     ]
-    assert stack.apart_when_parakeet_loads is False
+    assert stack.apart_when_cohere_loads is False
 
 
-def test_parakeet_hears_one_turn_at_a_time_read_from_its_track(
+def test_cohere_hears_one_turn_at_a_time_read_from_its_track_on_the_models_device(
     home: Path, stack: FakeSpeechStack, recording: Path
 ) -> None:
     install_models(home)
@@ -1132,10 +1041,10 @@ def test_parakeet_hears_one_turn_at_a_time_read_from_its_track(
         ("call.opus", 48 * SECOND, 52 * SECOND, "float32"),
         ("mic.opus", 60 * SECOND, 64 * SECOND, "float32"),
     ]
-    assert [(run["batch_size"], run["verbose"]) for run in stack.transcriptions] == [(1, False)] * 6
+    assert [run["moved to"] for run in stack.transcriptions] == [("cpu", "bfloat16")] * 6
 
 
-def test_parakeet_gets_the_threads_torch_had_before_silero_took_them(
+def test_cohere_gets_the_threads_torch_had_before_silero_took_them(
     home: Path, stack: FakeSpeechStack, recording: Path
 ) -> None:
     install_models(home)
@@ -1166,32 +1075,6 @@ def test_the_models_run_without_recording_gradients(
     assert [run["inference"] for run in stack.transcriptions] == [True] * 6
 
 
-def test_parakeet_runs_without_the_cache_that_grows_with_every_new_turn_length(
-    home: Path, stack: FakeSpeechStack, recording: Path
-) -> None:
-    install_models(home)
-
-    main([str(recording)])
-
-    assert [run["oneDNN"] for run in stack.transcriptions] == [False] * 6
-
-
-def test_the_checkpoint_is_mapped_and_gone_before_the_first_turn(
-    home: Path, stack: FakeSpeechStack, recording: Path
-) -> None:
-    install_models(home)
-    # Only the transcriber's own collection may free the checkpoint.
-    gc.disable()
-
-    try:
-        main([str(recording)])
-    finally:
-        gc.enable()
-
-    assert stack.checkpoint_mapped is True
-    assert [run["checkpoint in memory"] for run in stack.transcriptions] == [False] * 6
-
-
 def test_memory_follows_the_longest_turn_not_the_length_of_the_meeting(
     home: Path, stack: FakeSpeechStack, recording: Path
 ) -> None:
@@ -1210,43 +1093,31 @@ def test_memory_follows_the_longest_turn_not_the_length_of_the_meeting(
 
     try:
         assert main([str(recording)]) == 0
-        # Since Parakeet loaded: the fake starts the peak again there.
+        # Since Cohere loaded: the fake starts the peak again there.
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
 
     assert len(stack.reads) == 75
     # Nothing of the call pyannote heard came back from its process.
-    assert stack.traced_when_parakeet_loads - before < 1_000_000
+    assert stack.traced_when_cohere_loads - before < 1_000_000
     assert peak - before < 4_000_000
 
 
-def test_main_boosts_the_words(home: Path, stack: FakeSpeechStack, recording: Path) -> None:
-    install_models(home)
-    words = home / "glossary.txt"
-    words.write_text("Añatuya\ndeploy\n", encoding="utf-8")
-
-    assert main([str(recording), "--words", str(words)]) == 0
-
-    assert stack.decoding_changes == [stack.decoding]
-    assert stack.decoding.strategy == "greedy_batch"
-    assert vars(stack.decoding.greedy) == {
-        "boosting_tree": {"key_phrases_list": ["Añatuya", "deploy"]},
-        "boosting_tree_alpha": 1.0,
-    }
-
-
-def test_an_empty_words_file_boosts_nothing(
+def test_a_turn_under_four_seconds_is_told_its_spanish_and_a_longer_ones_language_is_detected(
     home: Path, stack: FakeSpeechStack, recording: Path
 ) -> None:
     install_models(home)
-    words = home / "glossary.txt"
-    words.write_text("\n", encoding="utf-8")
+    # A VAD window short of four seconds, then four.
+    stack.spoken = {
+        "mic.opus": {(20, 24 - WINDOW / SECOND): "Sí.", (60, 64): "Dale."},
+        "call.opus": {},
+    }
 
-    assert main([str(recording), "--words", str(words)]) == 0
+    assert main([str(recording)]) == 0
 
-    assert stack.decoding_changes == []
-    assert vars(stack.decoding.greedy) == {}
+    assert [(stop - start) / SECOND for _, start, stop, _ in stack.reads] == [3.968, 4.0]
+    assert [run["language"] for run in stack.transcriptions] == ["es", None]
 
 
 def test_a_recording_without_speech_gets_an_empty_transcript_and_loads_no_model(
@@ -1259,7 +1130,7 @@ def test_a_recording_without_speech_gets_an_empty_transcript_and_loads_no_model(
 
     assert (recording / "transcript.json").read_text(encoding="utf-8") == "[]\n"
     assert stack.processes == []
-    assert stack.restored == []
+    assert stack.loaded == []
 
 
 def test_a_call_nobody_speaks_on_is_not_given_to_pyannote(
@@ -1303,7 +1174,7 @@ def test_a_folder_without_tracks_gets_an_empty_transcript(
     assert stack.opened == []
 
 
-@pytest.mark.parametrize("missing", [PARAKEET, PYANNOTE])
+@pytest.mark.parametrize("missing", [COHERE, PYANNOTE])
 def test_a_missing_model_fails_with_the_fix_before_any_work(
     home: Path,
     stack: FakeSpeechStack,
@@ -1311,8 +1182,8 @@ def test_a_missing_model_fails_with_the_fix_before_any_work(
     capsys: pytest.CaptureFixture[str],
     missing: str,
 ) -> None:
-    weights, pipeline = install_models(home)
-    (weights if missing == PARAKEET else pipeline).unlink()
+    config, pipeline = install_models(home)
+    (config if missing == COHERE else pipeline).unlink()
 
     assert main([str(recording)]) == 1
 
@@ -1335,5 +1206,5 @@ def test_the_command_ends_its_stderr_with_the_reason_when_the_model_is_missing(
     )
 
     assert result.returncode == 1
-    assert result.stderr.splitlines()[-1] == PARAKEET_NOT_FOUND
+    assert result.stderr.splitlines()[-1] == COHERE_NOT_FOUND
     assert not (recording / "transcript.json").exists()

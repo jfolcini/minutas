@@ -126,12 +126,6 @@ SETTINGS = "settings"
 DEVINS_DEFAULT = "Devin's default"
 ASKING_DEVIN = "Asking Devin for the models your account can use…"
 BUILT_IN_SKILL = "Built-in: meeting notes"
-VOCABULARY_NOTE = (
-    "Names, products and jargon to listen for, one per line, besides each meeting's attendees. "
-    "The vocabularies switched on are used from the next transcription, or Run again. Keep them "
-    "to words your meetings use: a long list of common words can make them heard where they "
-    "weren't said."
-)
 SILENCE_NOTE = (
     "The top bar says when neither your microphone nor the computer's audio has been heard for "
     "that long, in case the recording was forgotten."
@@ -139,11 +133,6 @@ SILENCE_NOTE = (
 ECHO_CANCEL_NOTE = (
     "Records the microphone with the computer's sound taken out, so a call on speakers isn't "
     "transcribed twice. Applies from the next recording."
-)
-NEW_VOCABULARY_NOTE = "Its file then opens in the text editor: one word or phrase a line."
-VOCABULARY_TRASH_WARNING = (
-    "Its file goes to the Trash, where it can be restored. Transcripts already written stay as "
-    "they are."
 )
 CONTEXT_NOTE = (
     "Glossaries, background and references a summary can rely on, a Markdown file each, ticked "
@@ -161,7 +150,7 @@ CONTEXT_TRASH_WARNING = (
 PROJECT = metadata("minutas")
 ABOUT, UPDATE = "about", "update"
 # Where install.sh writes the step it runs, under Update Minutas, and how often the window reads it.
-UPDATE_PROGRESS = "MINUTAS_UPDATE_PROGRESS"
+UPDATE_PROGRESS_ENV = "MINUTAS_UPDATE_PROGRESS"
 UPDATE_PROGRESS_EVERY_MS = 500
 PLAY_ICON, PAUSE_ICON = "media-playback-start-symbolic", "media-playback-pause-symbolic"
 # The clock moves by whole seconds; four looks at the player's place in each keep the slider smooth.
@@ -253,18 +242,6 @@ def chosen_limit(switch: Adw.ExpanderRow, value: Adw.SpinRow) -> int | None:
 def last_line(said: str) -> str:
     lines = said.strip().splitlines()
     return lines[-1].strip() if lines else ""
-
-
-def vocabulary_row(title: str, name: str, window: "HistoryWindow") -> Adw.ActionRow:
-    row = text_row(title)
-    row.add_suffix(button("Open", window.open_vocabulary, name))
-    if name != settings.GLOSSARY:
-        row.add_suffix(button("Delete", window.ask_to_delete_vocabulary, name))
-    used = Gtk.Switch(active=name in settings.vocabularies(), valign=Gtk.Align.CENTER)
-    used.connect("notify::active", window.vocabulary_switched, name)
-    row.add_suffix(used)
-    row.set_activatable_widget(used)
-    return row
 
 
 class SpaceRow(Adw.ComboRow):
@@ -362,7 +339,6 @@ class SettingsDialog(Adw.PreferencesDialog):
         page = Adw.PreferencesPage()
         for group in (
             self.recording_group(window),
-            self.transcription_group(window),
             summary,
             self.context_group(window),
             self.agaric,
@@ -416,28 +392,6 @@ class SettingsDialog(Adw.PreferencesDialog):
         group = Adw.PreferencesGroup(title="Top-bar menu")
         group.add(self.recent)
         return group
-
-    def transcription_group(self, window: "HistoryWindow") -> Adw.PreferencesGroup:
-        """The glossary, then the other vocabularies, each with whether it is used, Open and,
-        but for the glossary, Delete; and New… to make one."""
-        self.transcription = Adw.PreferencesGroup(
-            title="Transcription", description=VOCABULARY_NOTE
-        )
-        self.transcription.set_header_suffix(button("New…", window.new_vocabulary))
-        self.vocabulary = vocabulary_row("Vocabulary", settings.GLOSSARY, window)
-        self.transcription.add(self.vocabulary)
-        self.vocabulary_rows: list[Adw.ActionRow] = []
-        self.show_vocabularies(window)
-        return self.transcription
-
-    def show_vocabularies(self, window: "HistoryWindow") -> None:
-        for row in self.vocabulary_rows:
-            self.transcription.remove(row)
-        self.vocabulary_rows = [
-            vocabulary_row(name, name, window) for name in worker.vocabulary_names()
-        ]
-        for row in self.vocabulary_rows:
-            self.transcription.add(row)
 
     def context_group(self, window: "HistoryWindow") -> Adw.PreferencesGroup:
         """The context presets, each with Open and Delete, and New… to make one."""
@@ -1401,39 +1355,6 @@ class HistoryWindow(Adw.ApplicationWindow):
     def open_skill(self, _button: Gtk.Button) -> None:
         self.open(Gio.File.new_for_path(settings.summary_skill() or str(summarizer.BUILT_IN_SKILL)))
 
-    def open_vocabulary(self, _button: Gtk.Button, name: str) -> None:
-        # The text editor opens a file that exists: the first time, an empty one.
-        file = worker.vocabulary_file(name)
-        file.parent.mkdir(parents=True, exist_ok=True)
-        file.touch()
-        self.open(Gio.File.new_for_path(str(file)))
-
-    def new_vocabulary(self, new: Gtk.Button) -> None:
-        self.ask_name(
-            "New vocabulary", "", self.create_vocabulary, settings_of(new), body=NEW_VOCABULARY_NOTE
-        )
-
-    def create_vocabulary(self, dialog: SettingsDialog, name: str) -> None:
-        """Makes the vocabulary's file, empty and used, and opens it in the text editor."""
-        if self.created_preset(dialog, "vocabulary", name, worker.vocabulary_file(name)):
-            used = [used for used in settings.vocabularies() if used != name]
-            settings.set_vocabularies([*used, name])
-            dialog.show_vocabularies(self)
-
-    def vocabulary_switched(self, switch: Gtk.Switch, _property: object, name: str) -> None:
-        used = [used for used in settings.vocabularies() if used != name]
-        settings.set_vocabularies([*used, name] if switch.get_active() else used)
-
-    def ask_to_delete_vocabulary(self, delete: Gtk.Button, name: str) -> None:
-        dialog = settings_of(delete)
-        trashed = partial(self.vocabulary_trashed, dialog, name)
-        file = worker.vocabulary_file(name)
-        self.ask_to_trash_preset(dialog, "vocabulary", VOCABULARY_TRASH_WARNING, file, trashed)
-
-    def vocabulary_trashed(self, dialog: SettingsDialog, name: str) -> None:
-        settings.set_vocabularies([used for used in settings.vocabularies() if used != name])
-        dialog.show_vocabularies(self)
-
     def new_context(self, new: Gtk.Button) -> None:
         self.ask_name(
             "New context", "", self.create_context, settings_of(new), body=NEW_CONTEXT_NOTE
@@ -1458,8 +1379,8 @@ class HistoryWindow(Adw.ApplicationWindow):
         dialog.show_context(self)
 
     def created_preset(self, dialog: SettingsDialog, kind: str, name: str, file: Path) -> bool:
-        """Makes a context preset's or a vocabulary's file, empty, and opens it in the text
-        editor; else says why not."""
+        """Makes a context preset's file, empty, and opens it in the text editor; else says why
+        not."""
         if settings.bad_preset_name(name):
             said = NAME_BAD.format(kind=kind)
         else:
@@ -1484,8 +1405,8 @@ class HistoryWindow(Adw.ApplicationWindow):
         file: Path,
         trashed: Callable[[], None],
     ) -> None:
-        """Asks before moving a context preset's or a vocabulary's file to the Trash, and once it
-        is there, has the rest done."""
+        """Asks before moving a context preset's file to the Trash, and once it is there, has the
+        rest done."""
         question = Adw.AlertDialog(
             heading=f"Move the {kind} to the Trash?", body=warning, close_response="cancel"
         )
@@ -1973,7 +1894,7 @@ class HistoryWindow(Adw.ApplicationWindow):
         progress.unlink(missing_ok=True)
         launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDERR_MERGE)
         launcher.set_stdout_file_path(str(log))
-        launcher.setenv(UPDATE_PROGRESS, str(progress), True)  # noqa: FBT003 - GLib's signature
+        launcher.setenv(UPDATE_PROGRESS_ENV, str(progress), True)  # noqa: FBT003 - GLib's signature
         command = launcher.spawnv([*MINUTAS, "update"])
         self.update_action.set_enabled(False)
         self.updating.set_revealed(True)

@@ -55,7 +55,7 @@ class Recording(TypedDict):
     name: str
     # Where the name came from: one of NAME_ORDER.
     name_source: str
-    # The calendar event's, for naming the speakers and boosting their names.
+    # The calendar event's, for naming the speakers.
     attendees: NotRequired[list[str]]
     # The name of each speaker on the call, by the transcriber's key for it ("Speaker 1"),
     # which is also its name until a person gives it one.

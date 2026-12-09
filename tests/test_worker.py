@@ -16,7 +16,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 import minutas
-from minutas import settings, store, transcriber, worker
+from minutas import store, transcriber, worker
 
 START = datetime(2026, 11, 18, 13, 5, 42, tzinfo=UTC)
 FIRST = "2026-11-18T13-05-42"
@@ -454,162 +454,6 @@ def test_work_writes_the_transcript_under_the_names_the_speakers_already_have() 
 
 
 @pytest.mark.usefixtures("speech", "sigterm")
-def test_work_passes_the_glossary_as_the_word_list(system: FakeSystem, xdg_dirs: Path) -> None:
-    recording_id = recording()
-    put_runs(recording_id, [queued_run(START)])
-    glossary = xdg_dirs / "config" / "minutas" / "glossary.txt"
-    glossary.parent.mkdir(parents=True)
-    glossary.write_text("deploy\nPR\n")
-
-    worker.work()
-
-    words = store.recording_dir(recording_id) / "words.txt"
-    assert system.commands()[0][4:] == ["--words", str(words)]
-    assert words.read_text() == "deploy\nPR\n"
-
-
-@pytest.mark.usefixtures("speech", "sigterm")
-def test_work_passes_the_attendees_and_the_glossary_as_one_word_list(
-    system: FakeSystem, xdg_dirs: Path
-) -> None:
-    recording_id = recording()
-    store.set_calendar_event(recording_id, "Weekly sync", ["Ana Díaz", "bob.ruiz"])
-    put_runs(recording_id, [queued_run(START)])
-    glossary = xdg_dirs / "config" / "minutas" / "glossary.txt"
-    glossary.parent.mkdir(parents=True)
-    glossary.write_text("deploy\nPR\n")
-
-    worker.work()
-
-    words = store.recording_dir(recording_id) / "words.txt"
-    assert system.commands()[0][4:] == ["--words", str(words)]
-    assert words.read_text() == "Ana Díaz\nbob.ruiz\ndeploy\nPR\n"
-
-
-@pytest.mark.usefixtures("speech", "sigterm")
-def test_work_passes_the_attendees_alone_without_a_glossary(system: FakeSystem) -> None:
-    recording_id = recording()
-    store.set_calendar_event(recording_id, "Weekly sync", ["Ana Díaz"])
-    put_runs(recording_id, [queued_run(START)])
-
-    worker.work()
-
-    words = store.recording_dir(recording_id) / "words.txt"
-    assert system.commands()[0][4:] == ["--words", str(words)]
-    assert words.read_text() == "Ana Díaz\n"
-
-
-@pytest.mark.usefixtures("speech", "sigterm")
-def test_work_finds_the_glossary_in_dot_config_by_default(
-    system: FakeSystem, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    recording_id = recording()
-    put_runs(recording_id, [queued_run(START)])
-    monkeypatch.delenv("XDG_CONFIG_HOME")
-    glossary = tmp_path / "home" / ".config" / "minutas" / "glossary.txt"
-    glossary.parent.mkdir(parents=True)
-    glossary.write_text("deploy\n")
-
-    worker.work()
-
-    words = store.recording_dir(recording_id) / "words.txt"
-    assert system.commands()[0][4:] == ["--words", str(words)]
-    assert words.read_text() == "deploy\n"
-
-
-def write_vocabulary(name: str, words: str) -> None:
-    worker.vocabulary_file(name).parent.mkdir(parents=True, exist_ok=True)
-    worker.vocabulary_file(name).write_text(words)
-
-
-@pytest.mark.usefixtures("speech", "sigterm")
-def test_work_passes_the_words_of_every_vocabulary_used_each_once_in_a_stable_order(
-    system: FakeSystem,
-) -> None:
-    recording_id = recording()
-    store.set_calendar_event(recording_id, "Weekly sync", ["Ana Díaz", "Atlas"])
-    put_runs(recording_id, [queued_run(START)])
-    write_vocabulary(settings.GLOSSARY, "deploy\nPR\n")
-    write_vocabulary("Zeta", "Zeta\n")
-    write_vocabulary("Atlas", "Atlas\n  PR \n\n")
-    write_vocabulary("Off", "Off\n")
-    # In the order switched on, with one deleted since.
-    settings.set_vocabularies(["Zeta", "Gone", settings.GLOSSARY, "Atlas"])
-
-    worker.work()
-
-    words = store.recording_dir(recording_id) / "words.txt"
-    assert system.commands()[0][4:] == ["--words", str(words)]
-    assert words.read_text() == "Ana Díaz\nAtlas\ndeploy\nPR\nZeta\n"
-
-
-@pytest.mark.usefixtures("speech", "sigterm")
-def test_work_fails_each_run_at_once_naming_a_vocabulary_it_cant_read_and_goes_on(
-    system: FakeSystem,
-) -> None:
-    first, second = recording(), recording(START + timedelta(hours=1))
-    put_runs(first, [queued_run(START)])
-    put_runs(second, [queued_run(START + timedelta(hours=1))])
-    write_vocabulary("Atlas", "")
-    worker.vocabulary_file("Atlas").write_bytes("Díaz\n".encode("latin-1"))
-    settings.set_vocabularies([settings.GLOSSARY, "Atlas"])
-
-    worker.work()
-
-    file = worker.vocabulary_file("Atlas")
-    said = f"Can't read the vocabulary {file}: fix it in Settings, or switch it off"
-    assert system.commands() == []
-    for recording_id in (first, second):
-        runs = store.load_runs(recording_id)
-        assert [(run["status"], run["error"]) for run in runs] == [("failed", said)]
-
-
-def test_runs_that_do_not_read_stop_no_list_and_are_named(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    good = recording()
-    bad = recording(START + timedelta(hours=1))
-    (store.recording_dir(bad) / "runs.json").write_text('[{"action": "transcribe"}]')
-
-    assert list(worker.runs_by_recording()) == [good]
-    assert f"skipped {store.recording_dir(bad)}" in capsys.readouterr().err
-
-
-def test_a_vocabulary_deleted_before_it_is_read_adds_no_words(tmp_path: Path) -> None:
-    assert worker.vocabulary_words(tmp_path / "Acme.txt") == []
-
-
-@pytest.mark.usefixtures("speech", "sigterm")
-def test_work_passes_no_word_list_with_every_vocabulary_switched_off(system: FakeSystem) -> None:
-    recording_id = recording()
-    put_runs(recording_id, [queued_run(START)])
-    write_vocabulary(settings.GLOSSARY, "deploy\n")
-    write_vocabulary("Atlas", "Atlas\n")
-    settings.set_vocabularies([])
-
-    worker.work()
-
-    assert system.commands()[0][4:] == []
-    assert not (store.recording_dir(recording_id) / "words.txt").exists()
-
-
-def test_vocabularies_are_the_glossary_and_the_visible_text_files_of_the_vocabulary_folder(
-    xdg_dirs: Path,
-) -> None:
-    folder = xdg_dirs / "config" / "minutas" / "vocabulary"
-    assert worker.vocabulary_file(settings.GLOSSARY) == worker.glossary()
-    assert worker.vocabulary_file("Atlas") == folder / "Atlas.txt"
-    assert worker.vocabulary_names() == []
-
-    folder.mkdir(parents=True)
-    for name in ("Team words.txt", "atlas.txt", "Zeta.txt", "notes.md", ".hidden.txt"):
-        (folder / name).write_text("")
-    (folder / "folder.txt").mkdir()
-
-    assert worker.vocabulary_names() == ["atlas", "Team words", "Zeta"]
-
-
-@pytest.mark.usefixtures("speech", "sigterm")
 def test_work_takes_queued_runs_oldest_first(system: FakeSystem) -> None:
     first, second, third = (recording(START + timedelta(hours=hour)) for hour in range(3))
     put_runs(first, [queued_run(datetime(2026, 11, 18, 18, 0, tzinfo=UTC))])
@@ -629,7 +473,7 @@ def test_work_takes_queued_runs_oldest_first(system: FakeSystem) -> None:
 def test_work_records_the_last_stderr_line_as_the_error(system: FakeSystem) -> None:
     recording_id = recording()
     put_runs(recording_id, [queued_run(START + timedelta(seconds=60))])
-    reason = "Parakeet model not found in ~/.cache/minutas/models; run install.sh"
+    reason = "CohereLabs/cohere-transcribe-2.0 not found in ~/.cache/minutas/models; run install.sh"
 
     def transcriber(_: list[str], stderr: TextIO) -> int:
         stderr.write(f"loading the model\n{reason}\n\n")
@@ -1309,18 +1153,18 @@ def test_work_leaves_alone_what_continue_records_after_it_took_the_run(
     recording_id = recording()
     put_runs(recording_id, [queued_run(START + timedelta(seconds=60))])
     folder = store.recording_dir(recording_id)
-    words = worker.word_list
+    speech_python = worker.speech_python
 
-    def continued_meanwhile(continued_id: str) -> list[str]:
+    def continued_meanwhile() -> Path:
         # Continue lands while the worker sets the run up: it cancels the run, then its recorder
         # writes the parts again.
-        worker.cancel(continued_id, 0)
-        store.mark_continued(continued_id, START + timedelta(minutes=5))
+        worker.cancel(recording_id, 0)
+        store.mark_continued(recording_id, START + timedelta(minutes=5))
         for name in store.PARTS:
             (folder / name).write_bytes(b"OggS")
-        return words(continued_id)
+        return speech_python()
 
-    monkeypatch.setattr(worker, "word_list", continued_meanwhile)
+    monkeypatch.setattr(worker, "speech_python", continued_meanwhile)
 
     worker.work()
 
