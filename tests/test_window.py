@@ -4015,6 +4015,7 @@ def test_echo_cancellation_is_a_switch_ahead_of_the_other_settings_saved_as_it_i
     dialog.close()
 
 
+@pytest.mark.usefixtures("agaric_settings")
 def test_my_name_puts_my_lines_under_it_in_every_transcript_and_empty_puts_back_me(
     history: Callable[[], window.HistoryWindow],
 ) -> None:
@@ -4100,6 +4101,7 @@ def shown_rows(group: Adw.PreferencesGroup) -> list[str]:
         ),
     ],
 )
+@pytest.mark.usefixtures("agaric_settings")
 def test_a_publisher_turned_off_leaves_the_window_and_the_settings_but_its_switch(
     history: Callable[[], window.HistoryWindow],
     title: str,
@@ -4134,6 +4136,7 @@ def test_a_publisher_turned_off_leaves_the_window_and_the_settings_but_its_switc
     dialog.close()
 
 
+@pytest.mark.usefixtures("agaric_settings")
 def test_a_publisher_off_when_the_settings_open_shows_only_its_switch(
     history: Callable[[], window.HistoryWindow],
 ) -> None:
@@ -4151,6 +4154,7 @@ def test_a_publisher_off_when_the_settings_open_shows_only_its_switch(
     dialog.close()
 
 
+@pytest.mark.usefixtures("agaric_settings")
 def test_the_send_switches_save_what_each_publisher_sends_with_the_summary(
     history: Callable[[], window.HistoryWindow],
 ) -> None:
