@@ -56,6 +56,8 @@ ME = "Me"
 # Whose the call's speech is when pyannote heard nobody on it.
 UNHEARD = "unheard"
 COHERE = "CohereLabs/cohere-transcribe-2.0"
+# What the Recordings window says a transcript was made with.
+SPEECH_TO_TEXT = "Cohere Transcribe 2"
 PYANNOTE = "pyannote/speaker-diarization-community-1"
 # Under four seconds Cohere Transcribe's language detection slips, answering a "Sí" in Korean;
 # a turn that short is told the meetings' language instead.

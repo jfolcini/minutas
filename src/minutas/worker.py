@@ -18,7 +18,7 @@ from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
 from types import FrameType
-from typing import IO, TypedDict, cast
+from typing import IO, NotRequired, TypedDict, cast
 
 from pydantic import ConfigDict, TypeAdapter, with_config
 
@@ -60,6 +60,8 @@ class Outcome(TypedDict):
     error: str | None
     details: str | None
     output: str | None
+    took_seconds: NotRequired[int]
+    model: NotRequired[str]
 
 
 def failed(error: str, details: str | None = None) -> Outcome:
@@ -298,6 +300,8 @@ def why_it_failed(program: str, returncode: int, log: Path) -> Outcome:
 
 
 def transcribe(recording_id: str, index: int) -> Outcome:
+    # Monotonic: a laptop asleep in the middle of a run adds nothing to what it took.
+    started = time.monotonic()
     python = speech_python()
     if not python.is_file():
         return failed(SPEECH_MISSING)
@@ -334,7 +338,15 @@ def transcribe(recording_id: str, index: int) -> Outcome:
             returncode = process.wait()
     if returncode == 0:
         store.write_transcript(recording_id)
-        return Outcome(status="succeeded", error=None, details=log.name, output=store.TRANSCRIPT)
+        return Outcome(
+            status="succeeded",
+            error=None,
+            details=log.name,
+            output=store.TRANSCRIPT,
+            took_seconds=round(time.monotonic() - started),
+            # The file the worker ran is the one it imported: its model is the one named there.
+            model=transcriber.SPEECH_TO_TEXT,
+        )
     return why_it_failed("transcriber", returncode, log)
 
 
