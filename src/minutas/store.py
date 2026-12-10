@@ -131,6 +131,11 @@ class Run(TypedDict):
     link: NotRequired[str]
     # How far a Transcribe run has got, while it runs.
     progress: NotRequired[Progress]
+    # How long a Transcribe run that succeeded took once the worker took it, its wait in the
+    # queue left out.
+    took_seconds: NotRequired[int]
+    # The speech-to-text model a Transcribe run that succeeded transcribed with, by name.
+    model: NotRequired[str]
 
 
 JSON_OBJECT = TypeAdapter(dict[str, object])
