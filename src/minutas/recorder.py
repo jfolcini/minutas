@@ -21,6 +21,8 @@ CAPTURE_CAPS = "audio/x-raw,rate=16000,channels=1"
 # How often each track says how loud it was, in nanoseconds, for minutas.capture to tell when
 # nothing has been heard for minutes: once a second is plenty for that.
 LEVEL_INTERVAL = 1_000_000_000
+# What minutas.capture hears each track as, each by a rule of its own: its level element's name.
+MIC, ECHO_CANCELLED_MIC, CALL = "mic", "echo-cancelled-mic", "call"
 # A runaway pipeline is killed at its limit instead of swapping the desktop to death; the tracks
 # keep what it wrote and the recording is marked incomplete. Neither MemoryHigh nor swap: both
 # would stall capture instead.
@@ -85,7 +87,9 @@ def run_or_raise(args: list[str]) -> None:
         raise RecorderError(reason)
 
 
-def track_branch(source: list[str], file_name: str) -> list[str]:
+def track_branch(source: list[str], file_name: str, heard_as: str | None = None) -> list[str]:
+    """heard_as: what minutas.capture hears the track as; None where nothing listens."""
+    named = [] if heard_as is None else [f"name={heard_as}"]
     return [
         *source,
         *("!", "audioconvert", "!", "audioresample", "!", CAPTURE_CAPS),
@@ -94,7 +98,7 @@ def track_branch(source: list[str], file_name: str) -> list[str]:
         *("!", "audioconvert", "!", "audiocheblimit", "mode=high-pass", "cutoff=20"),
         *("!", "audioconvert"),
         # Measures the audio as it passes, holding none of it back.
-        *("!", "level", f"interval={LEVEL_INTERVAL}"),
+        *("!", "level", *named, f"interval={LEVEL_INTERVAL}"),
         *("!", "opusenc", "bitrate=32000", "!", "oggmux"),
         # Unbuffered, so a killed recorder leaves every finished Ogg page on disk.
         *("!", "filesink", "buffer-mode=unbuffered", f"location={file_name}"),
@@ -182,8 +186,8 @@ def start(  # noqa: PLR0913 - all after folder go by name
                 f"--working-directory={folder}",
                 # The app's own Python, which is Ubuntu's: its PyGObject reaches GStreamer.
                 *("--", sys.executable, "-m", "minutas.capture"),
-                *track_branch(mic, tracks[0]),
-                *track_branch(["pulsesrc", "device=@DEFAULT_MONITOR@"], tracks[1]),
+                *track_branch(mic, tracks[0], ECHO_CANCELLED_MIC if echo_cancelled else MIC),
+                *track_branch(["pulsesrc", "device=@DEFAULT_MONITOR@"], tracks[1], CALL),
             ]
         )
     except RecorderError:

@@ -44,9 +44,13 @@ GIVE_UP_SECONDS = 10
 
 
 def tracks(mic: list[str], call: list[str]) -> list[str]:
-    """The recorder's pipeline, with the sources in place of the microphone and the call."""
-    sources = zip((mic, call), store.TRACKS, strict=True)
-    return [name for source, track in sources for name in recorder.track_branch(source, track)]
+    """The recorder's pipeline, with the sources in place of the plain microphone and the call."""
+    sources = zip((mic, call), store.TRACKS, (recorder.MIC, recorder.CALL), strict=True)
+    return [
+        name
+        for source, track, heard_as in sources
+        for name in recorder.track_branch(source, track, heard_as)
+    ]
 
 
 def audio_in(track: Path) -> tuple[int, bool]:
@@ -93,6 +97,24 @@ CANCELLED_SOFT_SPEECH = [-47.9, -45.6, -50.0, -66.2, -42.4, -44.4, -61.0, -74.3,
 CANCELLED_SOFT_SPEECH += [-43.0, -51.4, -40.1, -41.1, -56.2, -42.0]
 # The call track with nothing playing: digital silence.
 NOTHING_PLAYING = -700.0
+# The call through Bluetooth headphones, a second at a time: nothing playing, then the other side
+# speaking, with its pauses.
+CALL_QUIET = [-97.1, -97.3, -97.4, -97.6, -97.4, -97.6, -97.5, -97.3, -97.7, -97.4, -97.5, -97.4]
+CALL_SPEECH = [-88.3, -89.6, -68.0, -27.8, -18.0, -17.0, -19.8, -30.1, -19.8, -15.0, -22.9, -17.8]
+CALL_SPEECH += [-17.8, -22.7, -25.0, -26.5, -15.0, -25.9, -15.5, -18.6, -20.9, -29.5, -25.0, -30.6]
+CALL_SPEECH += [-47.2, -33.5, -24.6, -79.9, -85.2, -23.8]
+# The same echo-cancelled mic and call over a meeting's last minutes and the quarter of an hour
+# the recording went on after it: (mic, call) each second.
+AFTER_A_CALL = [
+    (float(mic), float(call))
+    for mic, call in (
+        line.split()
+        for line in (Path(__file__).parent / "data" / "quiet-after-a-call.tsv")
+        .read_text()
+        .splitlines()
+        if not line.startswith("#")
+    )
+]
 
 
 def levels_measured(source: list[str]) -> list[float]:
@@ -127,10 +149,13 @@ def test_a_constant_offset_is_taken_out_before_the_level_is_measured(folder: Pat
 
 
 def heard_each_second(
-    hearing: capture.Hearing, seconds: Sequence[tuple[float, float] | None], first: int = 0
+    hearing: capture.Hearing,
+    seconds: Sequence[tuple[float, float] | None],
+    first: int = 0,
+    mic: str = recorder.MIC,
 ) -> list[int | None]:
     """What hearing says of each reading, the mic's then the call's each second from the first;
-    None in seconds is a pause, which takes no running time."""
+    None in seconds is a pause, which takes no running time. mic: which one it is."""
     said: list[int | None] = []
     second = first
     for levels in seconds:
@@ -140,39 +165,74 @@ def heard_each_second(
         start, end = second * Gst.SECOND, (second + 1) * Gst.SECOND
         said.extend(
             hearing.reading(track, start, end, level)
-            for track, level in zip(store.TRACKS, levels, strict=True)
+            for track, level in zip((mic, recorder.CALL), levels, strict=True)
         )
         second += 1
     return said
 
 
-@pytest.mark.parametrize("room", [ROOM, CANCELLED_ROOM], ids=["plain", "cancelled"])
-def test_the_rooms_noise_floor_and_its_starting_transient_are_silence(room: list[float]) -> None:
+MICS = [(ROOM, recorder.MIC), (CANCELLED_ROOM, recorder.ECHO_CANCELLED_MIC)]
+
+
+@pytest.mark.parametrize(("room", "mic"), MICS, ids=["plain", "cancelled"])
+def test_the_rooms_noise_floor_and_its_starting_transient_are_silence(
+    room: list[float], mic: str
+) -> None:
     minutes = room + room[1:] * (10 * 60 // len(room))
 
-    said = heard_each_second(capture.Hearing(), [(level, NOTHING_PLAYING) for level in minutes])
+    said = heard_each_second(
+        capture.Hearing(), [(level, NOTHING_PLAYING) for level in minutes], mic=mic
+    )
 
     assert said[-1] == len(minutes) * Gst.SECOND
 
 
 @pytest.mark.parametrize(
-    ("room", "speech", "longest_quiet"),
-    [(ROOM, SOFT_SPEECH, 15), (CANCELLED_ROOM, CANCELLED_SOFT_SPEECH, 2)],
+    ("room", "speech", "mic", "longest_quiet"),
+    [
+        (ROOM, SOFT_SPEECH, recorder.MIC, 15),
+        (CANCELLED_ROOM, CANCELLED_SOFT_SPEECH, recorder.ECHO_CANCELLED_MIC, 10),
+    ],
     ids=["plain", "cancelled"],
 )
 def test_soft_speech_over_the_rooms_noise_floor_is_heard_every_few_seconds(
-    room: list[float], speech: list[float], longest_quiet: int
+    room: list[float], speech: list[float], mic: str, longest_quiet: int
 ) -> None:
     hearing = capture.Hearing()
-    heard_each_second(hearing, [(level, NOTHING_PLAYING) for level in room])
+    heard_each_second(hearing, [(level, NOTHING_PLAYING) for level in room], mic=mic)
     minutes = speech * (10 * 60 // len(speech))
 
-    said = heard_each_second(hearing, [(level, NOTHING_PLAYING) for level in minutes], len(room))
+    said = heard_each_second(
+        hearing, [(level, NOTHING_PLAYING) for level in minutes], len(room), mic
+    )
 
     # Once the first word is heard, its longest stretch without one above the floor: far
     # shorter than any reminder.
+    assert None in said
     spoken = said[said.index(None) :]
     assert max(quiet or 0 for quiet in spoken) == longest_quiet * Gst.SECOND
+
+
+def test_speech_on_the_call_is_heard_every_few_seconds() -> None:
+    hearing = capture.Hearing()
+    heard_each_second(hearing, [(ROOM[1], level) for level in CALL_QUIET])
+    minutes = CALL_SPEECH * (10 * 60 // len(CALL_SPEECH))
+
+    said = heard_each_second(hearing, [(ROOM[1], level) for level in minutes], len(CALL_QUIET))
+
+    # What the call's own readings say: its pauses, and the seconds a notification would last,
+    # are far shorter than any reminder.
+    call = said[1::2]
+    assert None in call
+    spoken = call[call.index(None) :]
+    assert max(quiet or 0 for quiet in spoken) == 6 * Gst.SECOND
+
+
+def test_after_a_meeting_keystrokes_the_room_and_notification_sounds_are_one_silence() -> None:
+    said = heard_each_second(capture.Hearing(), AFTER_A_CALL, mic=recorder.ECHO_CANCELLED_MIC)
+
+    # Heard last 3:02 in, a minute after its last words; silent from then until it stopped.
+    assert said[-1] == (len(AFTER_A_CALL) - 183) * Gst.SECOND
 
 
 def test_a_room_that_grows_louder_is_heard_only_until_it_is_the_floor() -> None:
@@ -192,13 +252,17 @@ def test_a_room_that_grows_louder_is_heard_only_until_it_is_the_floor() -> None:
 # floor can land on either side of it once the room is made louder.
 LEVELS = st.one_of(st.just(NOTHING_PLAYING), st.integers(-180, -10).map(lambda halves: halves / 2))
 SECONDS = st.lists(st.one_of(st.none(), st.tuples(LEVELS, LEVELS)), max_size=400)
+MIC_KINDS = st.sampled_from([recorder.MIC, recorder.ECHO_CANCELLED_MIC])
 
 
-@given(SECONDS)
-def test_a_second_is_heard_above_its_tracks_floor_and_silence_counts_from_the_last_one(
-    seconds: list[tuple[float, float] | None],
+@given(SECONDS, MIC_KINDS)
+def test_a_track_is_heard_once_enough_of_its_last_seconds_are_over_its_floor(
+    seconds: list[tuple[float, float] | None], mic: str
 ) -> None:
-    levels: dict[str, list[float]] = {track: [] for track in store.TRACKS}
+    """And silence counts from the last second either was heard."""
+    tracks = (mic, recorder.CALL)
+    levels: dict[str, list[float]] = {track: [] for track in tracks}
+    loud: dict[str, list[bool]] = {track: [] for track in tracks}
     expected: list[int | None] = []
     counted_from: int | None = None
     second = 0
@@ -206,10 +270,12 @@ def test_a_second_is_heard_above_its_tracks_floor_and_silence_counts_from_the_la
         if both is None:
             counted_from = None
             continue
-        for track, level in zip(store.TRACKS, both, strict=True):
+        for track, level in zip(tracks, both, strict=True):
+            ear = capture.EARS[track]
             levels[track].append(level)
             floor = min(levels[track][-capture.FLOOR_READINGS :])
-            if level > floor + capture.SILENCE_MARGIN_DB:
+            loud[track].append(level > floor + ear.margin_db)
+            if sum(loud[track][-ear.of :]) >= ear.seconds:
                 counted_from = (second + 1) * Gst.SECOND
                 expected.append(None)
             else:
@@ -217,17 +283,17 @@ def test_a_second_is_heard_above_its_tracks_floor_and_silence_counts_from_the_la
                 expected.append((second + 1) * Gst.SECOND - counted_from)
         second += 1
 
-    assert heard_each_second(capture.Hearing(), seconds) == expected
+    assert heard_each_second(capture.Hearing(), seconds, mic=mic) == expected
 
 
-@given(SECONDS, st.integers(-60, 60).map(lambda halves: halves / 2))
+@given(SECONDS, MIC_KINDS, st.integers(-60, 60).map(lambda halves: halves / 2))
 def test_what_is_heard_is_relative_to_the_room_however_loud_it_is(
-    seconds: list[tuple[float, float] | None], louder: float
+    seconds: list[tuple[float, float] | None], mic: str, louder: float
 ) -> None:
     mic_louder = [None if both is None else (both[0] + louder, both[1]) for both in seconds]
 
-    assert heard_each_second(capture.Hearing(), mic_louder) == heard_each_second(
-        capture.Hearing(), seconds
+    assert heard_each_second(capture.Hearing(), mic_louder, mic=mic) == heard_each_second(
+        capture.Hearing(), seconds, mic=mic
     )
 
 
@@ -331,7 +397,7 @@ class Recording:
         yield from self.waiting()
         os.kill(os.getpid(), signal.SIGINT)
 
-    def hear(self, wave: str, name: str = "mic") -> Generator[None]:
+    def hear(self, wave: str, name: str = "microphone") -> Generator[None]:
         """Has the source of that name capture that wave from its next buffer on."""
         # Each source has made the buffer it waits to capture, so the change can't reach it.
         yield from self.waiting()
@@ -440,13 +506,13 @@ def test_silence_on_both_tracks_as_long_as_the_reminder_says_since_when(
     assert silent_since(silent_after_a_minute) == said
 
 
-@pytest.mark.parametrize("track", ["mic", "call"])
-def test_sound_on_either_track_is_no_silence(silent_after_a_minute: str, track: str) -> None:
-    recording = Recording([*QUIET, "name=mic"], [*QUIET, "name=call"])
+@pytest.mark.parametrize("source", ["microphone", "computer"])
+def test_sound_on_either_track_is_no_silence(silent_after_a_minute: str, source: str) -> None:
+    recording = Recording([*QUIET, "name=microphone"], [*QUIET, "name=computer"])
 
     def script() -> Generator[None]:
         yield from recording.capture(1)
-        yield from recording.hear("sine", track)
+        yield from recording.hear("sine", source)
         yield from recording.capture(90)
         yield from recording.end()
 
@@ -456,7 +522,7 @@ def test_sound_on_either_track_is_no_silence(silent_after_a_minute: str, track: 
 
 
 def test_sound_ends_a_silence_and_the_next_one_is_said_again(silent_after_a_minute: str) -> None:
-    recording = Recording([*QUIET, "name=mic"], QUIET)
+    recording = Recording([*QUIET, "name=microphone"], QUIET)
     said: list[object] = []
 
     def saying(silence: object) -> Generator[None]:
