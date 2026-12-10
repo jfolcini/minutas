@@ -4240,7 +4240,7 @@ def test_the_recording_group_comes_first_with_the_saved_silence_reminder(
     ]
     switch, minutes = dialog.silence
     adjustment = minutes.get_adjustment()
-    assert titles[:2] == ["Recording", "Summary"]
+    assert titles[:3] == ["Recording", "Transcripts", "Summary"]
     assert (switch.get_title(), minutes.get_title()) == ("Remind after silence", "Minutes")
     assert switch.get_subtitle() == window.SILENCE_NOTE
     assert (switch.get_enable_expansion(), minutes.get_value()) == shown_reminder
