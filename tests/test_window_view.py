@@ -346,9 +346,22 @@ def test_duration_never_overstates_and_is_exact_to_its_unit(seconds: int) -> Non
             [run("transcribe", "failed", error="interrupted"), run("transcribe", "running")],
             action("Running", "Cancel", cancels=1, progress=0.0),
         ),
+        # A run from before runs said how long they took.
         (
             [run("transcribe", "succeeded", details="run-0.log", output="transcript.md")],
             action("Succeeded", "Run again", output="transcript.md"),
+        ),
+        (
+            [
+                run(
+                    "transcribe",
+                    "succeeded",
+                    details="run-0.log",
+                    output="transcript.md",
+                    took_seconds=372,
+                )
+            ],
+            action("Succeeded in 6 min", "Run again", output="transcript.md"),
         ),
         (
             [run("transcribe", "failed", error="Out of memory", details="run-0.log")],

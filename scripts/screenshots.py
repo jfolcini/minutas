@@ -97,7 +97,7 @@ def recording(  # noqa: PLR0913 - each is a separate part of a made-up recording
 
 
 def seed() -> None:
-    transcribed = run("transcribe", "succeeded", output=store.TRANSCRIPT)
+    transcribed = run("transcribe", "succeeded", output=store.TRANSCRIPT, took_seconds=17 * 60)
     summarized = run("summarize", "succeeded", output=store.SUMMARY)
     recording(
         datetime(2026, 11, 20, 16, 0, tzinfo=ART),

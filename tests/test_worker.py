@@ -355,7 +355,9 @@ def test_start_failure_without_output_names_the_command(system: FakeSystem) -> N
 
 
 @pytest.mark.usefixtures("speech", "sigterm")
-def test_work_transcribes_and_records_success(system: FakeSystem, tmp_path: Path) -> None:
+def test_work_transcribes_and_records_success(
+    system: FakeSystem, tmp_path: Path, fake_clock: FakeTime
+) -> None:
     recording_id = recording()
     put_runs(recording_id, [queued_run(START + timedelta(seconds=60))])
     seen: list[tuple[object, object]] = []
@@ -363,6 +365,7 @@ def test_work_transcribes_and_records_success(system: FakeSystem, tmp_path: Path
     def transcriber(args: list[str], stderr: TextIO) -> int:
         seen.append(transcribe_status(recording_id))
         stderr.write("loading the model\n")
+        fake_clock.now += 372.6
         return write_transcript(args, stderr)
 
     system.transcribe = transcriber
@@ -383,7 +386,14 @@ def test_work_transcribes_and_records_success(system: FakeSystem, tmp_path: Path
     assert kwargs["stdout"] == subprocess.PIPE
     assert seen == [("running", [])]
     assert store.load_runs(recording_id) == [
-        {**QUEUED, "status": "succeeded", "details": "run-0.log", "output": "transcript.md"}
+        {
+            **QUEUED,
+            "status": "succeeded",
+            "details": "run-0.log",
+            "output": "transcript.md",
+            # From when the worker took it, not when it was queued.
+            "took_seconds": 373,
+        }
     ]
     assert (folder / "run-0.log").read_text() == "loading the model\n"
     assert store.load_recording(recording_id).get("speakers") == {"Speaker 1": "Speaker 1"}
@@ -849,6 +859,7 @@ def transcribe_progress(recording_id: str) -> object:
 
 
 @pytest.mark.usefixtures("speech", "sigterm")
+@pytest.mark.usefixtures("fake_clock")
 def test_work_records_how_far_the_transcriber_has_got_as_it_says_it(
     system: FakeSystem, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -902,6 +913,7 @@ def test_work_records_how_far_the_transcriber_has_got_as_it_says_it(
             "status": "succeeded",
             "details": "run-0.log",
             "output": "transcript.md",
+            "took_seconds": 0,
         }
     ]
     assert transcribe_progress(recording_id) is None
@@ -1067,7 +1079,7 @@ def continued_recording() -> str:
 
 @pytest.mark.usefixtures("speech", "sigterm")
 def test_work_joins_what_was_recorded_after_continue_before_it_transcribes(
-    system: FakeSystem,
+    system: FakeSystem, fake_clock: FakeTime
 ) -> None:
     recording_id = continued_recording()
     folder = store.recording_dir(recording_id)
@@ -1078,11 +1090,13 @@ def test_work_joins_what_was_recorded_after_continue_before_it_transcribes(
         stderr.flush()
         for name in store.PARTS:
             (folder / name).unlink()
+        fake_clock.now += 40
         return 0
 
     def transcriber(args: list[str], stderr: TextIO) -> int:
         heard.append(sorted(path.name for path in folder.glob("*.opus")))
         stderr.write("loading the model\n")
+        fake_clock.now += 300
         return write_transcript(args, stderr)
 
     system.join, system.transcribe = joiner, transcriber
@@ -1096,8 +1110,15 @@ def test_work_joins_what_was_recorded_after_continue_before_it_transcribes(
     # The transcriber heard the joined tracks.
     assert heard == [["call.opus", "mic.opus"]]
     assert (folder / "run-0.log").read_text() == "joining\nloading the model\n"
+    # The join is part of what the run took.
     assert store.load_runs(recording_id) == [
-        {**QUEUED, "status": "succeeded", "details": "run-0.log", "output": "transcript.md"}
+        {
+            **QUEUED,
+            "status": "succeeded",
+            "details": "run-0.log",
+            "output": "transcript.md",
+            "took_seconds": 340,
+        }
     ]
 
 
