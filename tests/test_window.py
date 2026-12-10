@@ -3981,7 +3981,7 @@ def test_echo_cancellation_is_a_switch_ahead_of_the_other_settings_saved_as_it_i
     dialog = open_settings(shown)
 
     groups = [group for group in descendants(dialog) if isinstance(group, Adw.PreferencesGroup)]
-    assert [group.get_title() for group in groups[:2]] == ["Recording", "Summary"]
+    assert [group.get_title() for group in groups[:3]] == ["Recording", "Transcripts", "Summary"]
     [switch] = [row for row in descendants(groups[0]) if isinstance(row, Adw.SwitchRow)]
     assert (switch.get_title(), switch.get_subtitle(), switch.get_active()) == (
         "Echo cancellation",
@@ -3992,6 +3992,45 @@ def test_echo_cancellation_is_a_switch_ahead_of_the_other_settings_saved_as_it_i
     switch.set_active(not saved)
 
     assert settings.echo_cancel() is not saved
+    dialog.close()
+
+
+def test_my_name_puts_my_lines_under_it_in_every_transcript_and_empty_puts_back_me(
+    history: Callable[[], window.HistoryWindow],
+) -> None:
+    transcribed()
+    shown = history()
+    ctrl_f(shown)
+    search(shown, "javier")
+    assert found(shown) == []
+    dialog = open_settings(shown)
+    [group] = [
+        group
+        for group in descendants(dialog)
+        if isinstance(group, Adw.PreferencesGroup) and group.get_title() == "Transcripts"
+    ]
+    assert (group.get_description(), dialog.my_name.get_title(), dialog.my_name.get_text()) == (
+        window.MY_NAME_NOTE,
+        "Your name",
+        "",
+    )
+
+    dialog.my_name.set_text(" Javier ")
+    dialog.my_name.emit("apply")
+
+    assert (settings.my_name(), dialog.my_name.get_text()) == ("Javier", "Javier")
+    assert "[00:00:11] **Javier:** Dale.\n" in read_transcript()
+    dialog.close()
+    search(shown, "Javier dale")
+    assert found(shown) == ["Weekly sync"]
+
+    dialog = open_settings(shown)
+    assert dialog.my_name.get_text() == "Javier"
+    dialog.my_name.set_text(" ")
+    dialog.my_name.emit("apply")
+
+    assert (settings.my_name(), dialog.my_name.get_text()) == (None, "")
+    assert "[00:00:11] **Me:** Dale.\n" in read_transcript()
     dialog.close()
 
 

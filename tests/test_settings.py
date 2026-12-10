@@ -315,3 +315,27 @@ def test_a_hand_edited_silence_reminder_out_of_range_is_the_default(value: objec
     settings.save({"silence_reminder_minutes": value})
 
     assert settings.silence_reminder_minutes() == 5
+
+
+def test_no_name_of_my_own_is_set_until_one_is() -> None:
+    assert settings.my_name() is None
+
+
+def test_set_my_name_keeps_it_with_the_other_settings_and_none_clears_it() -> None:
+    settings.set_agaric_space_id("01HZWORK")
+
+    settings.set_my_name("Javier Folcini")
+
+    assert (settings.my_name(), settings.agaric_space_id()) == ("Javier Folcini", "01HZWORK")
+
+    settings.set_my_name(None)
+
+    assert settings.my_name() is None
+
+
+# Only a hand edit writes these; a transcript can't put a speaker under any of them.
+@pytest.mark.parametrize("value", ["", "  ", 7, True, ["Javier"]])
+def test_a_hand_edited_name_of_my_own_that_is_no_name_is_none(value: object) -> None:
+    settings.save({"my_name": value})
+
+    assert settings.my_name() is None

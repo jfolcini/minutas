@@ -134,6 +134,10 @@ ECHO_CANCEL_NOTE = (
     "Records the microphone with the computer's sound taken out, so a call on speakers isn't "
     "transcribed twice. Applies from the next recording."
 )
+MY_NAME_NOTE = (
+    "Your own lines in the transcripts go under this name, or under Me while it is empty. What "
+    "was published keeps the name it went with."
+)
 CONTEXT_NOTE = (
     "Glossaries, background and references a summary can rely on, a Markdown file each, ticked "
     "in the Summarize menu. Links aren't followed: the summarizer reads nothing but its prompt, "
@@ -339,6 +343,7 @@ class SettingsDialog(Adw.PreferencesDialog):
         page = Adw.PreferencesPage()
         for group in (
             self.recording_group(window),
+            self.transcripts_group(window),
             summary,
             self.context_group(window),
             self.agaric,
@@ -381,6 +386,16 @@ class SettingsDialog(Adw.PreferencesDialog):
         group = Adw.PreferencesGroup(title="Recording")
         group.add(echo_cancel)
         group.add(switch)
+        return group
+
+    def transcripts_group(self, window: "HistoryWindow") -> Adw.PreferencesGroup:
+        """The name the mic track's lines go under."""
+        self.my_name = Adw.EntryRow(
+            title="Your name", text=settings.my_name() or "", show_apply_button=True
+        )
+        self.my_name.connect("apply", window.my_name_applied)
+        group = Adw.PreferencesGroup(title="Transcripts", description=MY_NAME_NOTE)
+        group.add(self.my_name)
         return group
 
     def top_bar_group(self, window: "HistoryWindow") -> Adw.PreferencesGroup:
@@ -1517,6 +1532,15 @@ class HistoryWindow(Adw.ApplicationWindow):
 
     def echo_cancel_switched(self, row: Adw.SwitchRow, _property: object) -> None:
         settings.set_echo_cancel(on=row.get_active())
+
+    def my_name_applied(self, entry: Adw.EntryRow) -> None:
+        """Saves the name typed, or clears it when empty, and writes every transcript under it."""
+        name = entry.get_text().strip() or None
+        settings.set_my_name(name)
+        entry.set_text(name or "")
+        store.write_transcripts()
+        # A search reads the transcripts again.
+        self.searched.clear()
 
     def recent_chosen(self, row: Adw.SpinRow, _property: object) -> None:
         settings.set_recent_in_menu(int(row.get_value()))

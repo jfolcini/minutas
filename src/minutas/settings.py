@@ -117,6 +117,17 @@ def set_echo_cancel(*, on: bool) -> None:
     save({"echo_cancel": on})
 
 
+def my_name() -> str | None:
+    """The name the mic track's lines go under in a transcript; None for "Me"."""
+    value = load().get("my_name")
+    # Only a hand edit saves anything but a name typed in the Settings.
+    return value.strip() or None if isinstance(value, str) else None
+
+
+def set_my_name(name: str | None) -> None:
+    save({"my_name": name})
+
+
 def summary_model() -> str | None:
     """The model, with its effort, Summarize asks Devin for; None for Devin's own default."""
     return cast("str | None", load().get("summary_model"))
