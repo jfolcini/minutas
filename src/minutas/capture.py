@@ -13,6 +13,7 @@ import signal
 import sys
 from collections import deque
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
@@ -24,34 +25,57 @@ from gi.repository import GLib, Gst  # noqa: E402 - after the version is chosen
 
 from minutas import recorder, settings, store  # noqa: E402
 
-# A second is quiet when its level is within the margin of its track's noise floor, the lowest
-# level of the track's last FLOOR_READINGS seconds; anything louder is heard. Relative to the
-# room, which the echo-cancelled mic hears far below the plain one, and the call track as digital
-# silence when nothing plays. The margin is the measurements' (tests/test_capture.py keeps them):
-# the echo-cancelled mic's quiet room rises up to 18 dB over its floor, while the plain mic's soft
-# speech reaches only 20 dB over its. The measure is the level element's "rms" or "peak", in dB
-# below full scale.
+# The measure is the level element's "rms" or "peak", in dB below full scale.
 SILENCE_MEASURE = "rms"
-SILENCE_MARGIN_DB = 18
 # Longer than anyone speaks without a breath, so the floor stays under speech; a room that grows
 # louder, a fan switched on, is heard for at most this long, and then is the floor.
 FLOOR_READINGS = 120
 
 
+@dataclass(frozen=True)
+class Ear:
+    """How a track tells what it hears from its room: a second is loud when its level is over
+    the track's noise floor, the lowest level of its last FLOOR_READINGS seconds, by the margin,
+    and the track is heard once that many of its last seconds were loud."""
+
+    margin_db: int
+    seconds: int
+    of: int
+
+
+# By what the recorder hears each track as. Each is the measurements' (tests/test_capture.py
+# keeps them), which hold on the maintainer's recordings with no reminder while anyone spoke.
+EARS = {
+    # Its soft speech reaches only 20 dB over the room, and a second at a time.
+    recorder.MIC: Ear(margin_db=18, seconds=1, of=1),
+    # Its canceller takes the room far below the plain mic's, while speech stays as loud: soft
+    # speech is 30 dB and more over it, two seconds in three, while keystrokes and the room's
+    # own sounds rise up to 30 dB over it, and seldom two seconds running.
+    recorder.ECHO_CANCELLED_MIC: Ear(margin_db=30, seconds=2, of=3),
+    # Digital silence when nothing plays. A notification the computer plays lasts up to two
+    # seconds; speech on the call goes on.
+    recorder.CALL: Ear(margin_db=18, seconds=3, of=4),
+}
+
+
 class Hearing:
-    """Since when, in the pipeline's running time, neither track has been heard over its floor."""
+    """Since when, in the pipeline's running time, neither track has been heard."""
 
     def __init__(self) -> None:
         self.levels: dict[str, deque[float]] = {}
+        self.loud: dict[str, deque[bool]] = {}
         self.since: int | None = None
 
     def reading(self, track: str, start: int, end: int, level: float) -> int | None:
         """Takes a track's level from start to end; returns how long neither track has been
         heard by its end, or None when this one was. A recording's loud first second sets no
         floor: the quieter seconds after it do."""
+        ear = EARS[track]
         recent = self.levels.setdefault(track, deque(maxlen=FLOOR_READINGS))
         recent.append(level)
-        if level > min(recent) + SILENCE_MARGIN_DB:
+        loud = self.loud.setdefault(track, deque(maxlen=ear.of))
+        loud.append(level > min(recent) + ear.margin_db)
+        if sum(loud) >= ear.seconds:
             # Whatever the other track said of the same second, silence starts after it.
             self.since = end
             return None

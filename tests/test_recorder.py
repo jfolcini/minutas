@@ -124,6 +124,11 @@ def mic_source(command: list[str]) -> list[str]:
     return command[command.index("pulsesrc") : command.index("!")]
 
 
+def heard_as(command: list[str]) -> list[str]:
+    """What minutas.capture hears each track as: its level element's name."""
+    return [command[i + 1] for i, arg in enumerate(command) if arg == "level"]
+
+
 def exit_commands(command: list[str]) -> list[str]:
     return [arg for arg in command if arg.startswith("--property=ExecStopPost=")]
 
@@ -174,6 +179,7 @@ def test_start_launches_one_pipeline_for_both_tracks_in_a_user_unit(
             "audioconvert",
             "!",
             "level",
+            "name=mic",
             "interval=1000000000",
             "!",
             "opusenc",
@@ -202,6 +208,7 @@ def test_start_launches_one_pipeline_for_both_tracks_in_a_user_unit(
             "audioconvert",
             "!",
             "level",
+            "name=call",
             "interval=1000000000",
             "!",
             "opusenc",
@@ -406,6 +413,7 @@ def test_start_with_echo_cancellation_records_the_mic_from_the_cancellers_source
     ]
     assert fake_clock.waits == 2
     assert mic_source(recording) == ["pulsesrc", "device=minutas-echo-cancelled"]
+    assert heard_as(recording) == ["name=echo-cancelled-mic", "name=call"]
     # The call is recorded as ever.
     assert recording.count("pulsesrc") == 2
     assert recording.count("device=@DEFAULT_MONITOR@") == 1
@@ -451,6 +459,7 @@ def test_start_records_the_plain_mic_when_the_cancellers_source_never_shows(
     *_, last_poll, stopped, recording = fake_run.commands()
     assert (last_poll, stopped) == (OUTPUT_PORTS, STOP_CANCELLER)
     assert mic_source(recording) == ["pulsesrc"]
+    assert heard_as(recording) == ["name=mic", "name=call"]
     assert exit_commands(recording) == ["--property=ExecStopPost=python"]
 
 
