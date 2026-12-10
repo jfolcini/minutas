@@ -292,9 +292,13 @@ def last_result(
             output=output,
         )
     label = {"succeeded": again, "cancelled": "Retry"}.get(run["status"], start)
-    took = run.get("took_seconds")
     result = RESULTS[run["status"]]
-    said = [result if took is None else f"{result} in {duration(took)}", run.get("note")]
+    took, model = run.get("took_seconds"), run.get("model")
+    if took is not None:
+        result += f" in {duration(took)}"
+    if model is not None:
+        result += f" with {model}"
+    said = [result, run.get("note")]
     return ActionView(
         result=" · ".join(part for part in said if part is not None), label=label, output=output
     )

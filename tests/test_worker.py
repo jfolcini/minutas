@@ -393,6 +393,7 @@ def test_work_transcribes_and_records_success(
             "output": "transcript.md",
             # From when the worker took it, not when it was queued.
             "took_seconds": 373,
+            "model": "Cohere Transcribe 2",
         }
     ]
     assert (folder / "run-0.log").read_text() == "loading the model\n"
@@ -914,6 +915,7 @@ def test_work_records_how_far_the_transcriber_has_got_as_it_says_it(
             "details": "run-0.log",
             "output": "transcript.md",
             "took_seconds": 0,
+            "model": "Cohere Transcribe 2",
         }
     ]
     assert transcribe_progress(recording_id) is None
@@ -1118,6 +1120,7 @@ def test_work_joins_what_was_recorded_after_continue_before_it_transcribes(
             "details": "run-0.log",
             "output": "transcript.md",
             "took_seconds": 340,
+            "model": "Cohere Transcribe 2",
         }
     ]
 

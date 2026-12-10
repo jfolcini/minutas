@@ -359,9 +359,12 @@ def test_duration_never_overstates_and_is_exact_to_its_unit(seconds: int) -> Non
                     details="run-0.log",
                     output="transcript.md",
                     took_seconds=372,
+                    model="Cohere Transcribe 2",
                 )
             ],
-            action("Succeeded in 6 min", "Run again", output="transcript.md"),
+            action(
+                "Succeeded in 6 min with Cohere Transcribe 2", "Run again", output="transcript.md"
+            ),
         ),
         (
             [run("transcribe", "failed", error="Out of memory", details="run-0.log")],

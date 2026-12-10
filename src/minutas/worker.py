@@ -61,6 +61,7 @@ class Outcome(TypedDict):
     details: str | None
     output: str | None
     took_seconds: NotRequired[int]
+    model: NotRequired[str]
 
 
 def failed(error: str, details: str | None = None) -> Outcome:
@@ -343,6 +344,8 @@ def transcribe(recording_id: str, index: int) -> Outcome:
             details=log.name,
             output=store.TRANSCRIPT,
             took_seconds=round(time.monotonic() - started),
+            # The file the worker ran is the one it imported: its model is the one named there.
+            model=transcriber.SPEECH_TO_TEXT,
         )
     return why_it_failed("transcriber", returncode, log)
 

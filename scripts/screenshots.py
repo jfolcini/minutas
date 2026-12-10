@@ -41,7 +41,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Adw, GLib, Graphene, Gsk, Gtk  # noqa: E402
 
-from minutas import settings, store, window  # noqa: E402
+from minutas import settings, store, transcriber, window  # noqa: E402
 
 ART = timezone(timedelta(hours=-3))
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=ART)
@@ -97,7 +97,13 @@ def recording(  # noqa: PLR0913 - each is a separate part of a made-up recording
 
 
 def seed() -> None:
-    transcribed = run("transcribe", "succeeded", output=store.TRANSCRIPT, took_seconds=17 * 60)
+    transcribed = run(
+        "transcribe",
+        "succeeded",
+        output=store.TRANSCRIPT,
+        took_seconds=17 * 60,
+        model=transcriber.SPEECH_TO_TEXT,
+    )
     summarized = run("summarize", "succeeded", output=store.SUMMARY)
     recording(
         datetime(2026, 11, 20, 16, 0, tzinfo=ART),
