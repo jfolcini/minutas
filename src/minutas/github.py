@@ -2,7 +2,8 @@
 
 An issue link gets a comment, a repository link a new issue. GitHub takes no audio file, and gh
 attaches none but images, so the transcript goes to a secret gist, which anyone with its link
-can read, and the summary links it; the audio is left out. Every run makes its own gist, Retry
+can read, and the summary links it, unless the Settings leave the transcript out; the audio is
+left out. Every run makes its own gist, Retry
 too: naming a speaker changes the transcript. The transcript and the summary go to gh on its
 stdin, never as an argument.
 """
@@ -19,7 +20,7 @@ from types import FrameType
 from typing import NamedTuple
 from urllib.parse import urlsplit, urlunsplit
 
-from minutas import agaric, store
+from minutas import agaric, settings, store
 
 ACTION = "publish_github"
 GH = "gh"
@@ -160,11 +161,13 @@ def make_gist(recording_id: str, target: Target, log: Path) -> str:
     return gh(target, "make the transcript's gist", arguments, transcript, log)
 
 
-def post(recording_id: str, target: Target, gist: str, log: Path) -> str:
-    """Posts the summary, linking the gist; returns the link to the comment or issue."""
+def post(recording_id: str, target: Target, gist: str | None, log: Path) -> str:
+    """Posts the summary, linking the gist when there is one; returns the link to the comment or
+    issue."""
     folder = store.recording_dir(recording_id)
     summary = (folder / store.SUMMARY).read_text(encoding="utf-8").strip()
-    body = f"{summary}\n\n[{recording_id}.transcript.md]({gist})\n"
+    link = "" if gist is None else f"\n\n[{recording_id}.transcript.md]({gist})"
+    body = f"{summary}{link}\n"
     if target.issue is None:
         recording = store.load_recording(recording_id)
         day = datetime.fromisoformat(recording["started_at"]).date()
@@ -215,7 +218,9 @@ def publish(recording_id: str, published: datetime, target: Target) -> bool:
     log = store.run_log(recording_id, index)
     on_term = signal.signal(signal.SIGTERM, interrupt)
     try:
-        output = post(recording_id, target, make_gist(recording_id, target, log), log)
+        sends_transcript = settings.sends(ACTION, settings.TRANSCRIPT)
+        gist = make_gist(recording_id, target, log) if sends_transcript else None
+        output = post(recording_id, target, gist, log)
     except GitHubError as error:
         run["error"] = str(error)
     else:

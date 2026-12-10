@@ -263,6 +263,48 @@ def test_without_tracks_the_summary_links_the_transcript_alone_and_says_so(
     )
 
 
+def test_audio_the_settings_turn_off_is_neither_mixed_uploaded_nor_noted(
+    system: FakeSystem,
+) -> None:
+    settings.set_sends("publish_gitlab", settings.AUDIO, on=False)
+    recording_id = recording()
+    # Even an upload a failed run left to carry over is not linked.
+    put_runs(recording_id, [gitlab_run("failed", uploads={"audio": "[a](/uploads/1/a)"})])
+
+    assert gitlab.publish(recording_id, PUBLISHED, target()) is True
+
+    assert [call.kind for call in system.calls] == ["transcript", "notes"]
+    assert system.calls[-1].argv[-1] == f"--raw-field=body={body(TRANSCRIPT_LINK)}"
+    assert "gst-launch-1.0" not in [command[0] for command in system.commands]
+    run = runs(recording_id)[1]
+    assert (run["status"], run.get("note")) == ("succeeded", None)
+
+
+def test_a_transcript_the_settings_turn_off_is_not_uploaded(system: FakeSystem) -> None:
+    settings.set_sends("publish_gitlab", settings.TRANSCRIPT, on=False)
+    recording_id = recording()
+
+    assert gitlab.publish(recording_id, PUBLISHED, target()) is True
+
+    assert [call.kind for call in system.calls] == ["audio", "notes"]
+    assert system.calls[-1].argv[-1] == f"--raw-field=body={body(AUDIO_LINK)}"
+    assert runs(recording_id)[0].get("uploads") == {"audio": AUDIO_LINK}
+
+
+def test_with_nothing_to_send_but_the_summary_only_the_summary_is_posted(
+    system: FakeSystem,
+) -> None:
+    for attachment in (settings.AUDIO, settings.TRANSCRIPT):
+        settings.set_sends("publish_gitlab", attachment, on=False)
+    recording_id = recording()
+
+    assert gitlab.publish(recording_id, PUBLISHED, target()) is True
+
+    assert [call.kind for call in system.calls] == ["notes"]
+    assert system.calls[-1].argv[-1] == f"--raw-field=body={body()}"
+    assert "uploads" not in runs(recording_id)[0]
+
+
 LEFT_OUT = f"The audio was left out: it is over {HOST}'s upload limit"
 TOO_BIG = Answer(1, "<html>413 Request Entity Too Large</html>", "glab: HTTP 413\n")
 

@@ -717,6 +717,18 @@ def test_status_takes_transcribe_and_failed_from_the_latest_runs() -> None:
     assert recent[0]["failed"] == ["publish_agaric", "publish_gitlab", "publish_github"]
 
 
+def test_status_leaves_out_the_failures_of_a_publisher_the_settings_turn_off() -> None:
+    recording_id = make_stopped(START)
+    write_runs(recording_id, [a_run("publish_gitlab", "failed"), a_run("publish_github", "failed")])
+    settings.set_publishes("publish_gitlab", on=False)
+
+    store.write_status()
+
+    recent = read_status()["recent"]
+    assert isinstance(recent, list)
+    assert recent[0]["failed"] == ["publish_github"]
+
+
 def test_status_says_how_far_the_latest_transcription_has_got() -> None:
     recording_id = make_stopped(START)
     progress = {"phase": "identifying speakers", "percent": 40}
@@ -1241,6 +1253,45 @@ def test_a_recording_with_only_my_voice_lists_no_speakers() -> None:
 
     assert store.load_recording(recording_id).get("speakers") == {}
     assert read_transcript(recording_id) == "[00:00:01] **Me:** Hola.\n"
+
+
+def test_my_lines_go_under_the_name_the_settings_give() -> None:
+    settings.set_my_name("Javier")
+    recording_id = make_stopped(START)
+    write_segments(recording_id, SAID[:2])
+
+    store.write_transcript(recording_id)
+
+    assert read_transcript(recording_id) == (
+        "[00:00:04] **Speaker 1:** Arrancamos con el release.\n\n"
+        "[00:00:11] **Javier:** CI is green since this morning.\n"
+    )
+    assert store.load_recording(recording_id).get("speakers") == {"Speaker 1": "Speaker 1"}
+
+
+def test_write_transcripts_puts_every_transcript_under_the_name_set_now() -> None:
+    first, second = make_stopped(START), make_stopped(START + timedelta(hours=1))
+    untranscribed = make_stopped(START + timedelta(hours=2))
+    write_segments(first, [said(1.0, "Me", "Hola.")])
+    write_segments(second, [said(1.0, "Me", "Hola."), said(5.0, "Speaker 1", "Buenas.")])
+    for recording_id in (first, second):
+        store.write_transcript(recording_id)
+    store.set_speaker_name(second, "Speaker 1", "Ana")
+    settings.set_my_name("Javier")
+
+    store.write_transcripts()
+
+    assert [read_transcript(first), read_transcript(second)] == [
+        "[00:00:01] **Javier:** Hola.\n",
+        "[00:00:01] **Javier:** Hola.\n\n[00:00:05] **Ana:** Buenas.\n",
+    ]
+    assert store.load_recording(second).get("speakers") == {"Speaker 1": "Ana"}
+    assert not (store.recording_dir(untranscribed) / "transcript.md").exists()
+
+    settings.set_my_name(None)
+    store.write_transcripts()
+
+    assert read_transcript(first) == "[00:00:01] **Me:** Hola.\n"
 
 
 GB = 10**9

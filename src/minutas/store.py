@@ -437,7 +437,8 @@ def save_speakers(recording: Recording, segments: list[Segment], speakers: dict[
     recording["speakers"] = speakers
     folder = recording_dir(recording["id"])
     write_json(folder / "recording.json", recording)
-    write_text(folder / TRANSCRIPT, format_transcript(segments, speakers))
+    names = {ME: settings.my_name() or ME, **speakers}
+    write_text(folder / TRANSCRIPT, format_transcript(segments, names))
 
 
 def write_transcript(recording_id: str) -> None:
@@ -454,6 +455,14 @@ def write_transcript(recording_id: str) -> None:
             segment["speaker"] for segment in segments if segment["speaker"] != ME
         )
         save_speakers(recording, segments, {key: named.get(key, key) for key in heard})
+
+
+def write_transcripts() -> None:
+    """Writes every transcribed recording's transcript.md again, under the names set now."""
+    transcribed = sorted(
+        segments.parent.name for segments in recordings_dir().glob(f"*/{SEGMENTS}")
+    )
+    readable(transcribed, write_transcript)
 
 
 def set_speaker_name(recording_id: str, speaker: str, name: str) -> None:
@@ -596,7 +605,12 @@ def recent_entry(recording: Recording, runs: list[Run], *, idle: bool) -> dict[s
         "incomplete": recording["incomplete"],
         "transcribe": latest.get("transcribe"),
         "progress": transcriptions[-1].get("progress") if transcriptions else None,
-        "failed": [action for action in ACTIONS if latest.get(action) == "failed"],
+        # A publisher the Settings turn off has no button left to clear its failure with.
+        "failed": [
+            action
+            for action in ACTIONS
+            if latest.get(action) == "failed" and settings.publishes(action)
+        ],
         "continuable": idle
         and continue_refusal(recording, runs, audio_kept(recording["id"])) is None,
     }

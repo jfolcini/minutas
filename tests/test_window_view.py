@@ -1008,6 +1008,19 @@ def test_a_warning_marks_a_recording_whose_last_run_of_an_action_failed(
     assert shown(runs).warning is warning
 
 
+@pytest.mark.parametrize("action", ["publish_gitlab", "publish_github"])
+def test_a_publisher_the_settings_turn_off_is_hidden_and_its_failure_marks_nothing(
+    action: str,
+) -> None:
+    runs = [run(action, "failed")]
+    on = shown(runs)
+    off = row(recording(), runs, store.TRACKS, running=(), missing_tools={}, turned_off=[action])
+
+    assert (getattr(on, action).shown, on.warning) == (True, True)
+    assert (getattr(off, action).shown, off.warning) == (False, False)
+    assert (off.publish.shown, off.summarize.shown) == (True, True)
+
+
 @pytest.mark.parametrize(
     ("typed", "name"),
     [
