@@ -158,6 +158,8 @@ pytest_add_cli_args = ["--no-cov", "-o", "beartype_packages="]
 # the window's tests wait on, do not survive a fork from one that loaded GTK, so every one fails.
 process_isolation = "forkserver"
 forkserver_warmup = "none"
+# What the tests read besides tests/ and src/: install.sh's tests run it and read the extension.
+also_copy = ["conftest.py", "install.sh", "extension/"]
 
 [tool.deptry]
 known_first_party = ["minutas"]
