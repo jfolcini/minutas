@@ -1,9 +1,9 @@
 """Publishes a recording's summary to GitLab with glab's API command, `glab api`.
 
-An issue link gets a comment, a project link a new issue. The transcript and the audio are
-uploaded to the project first, and the summary links them. A failed run keeps the audio it
-uploaded, so Retry to the same project doesn't upload it again. Audio over the server's upload
-limit is left out, with a note.
+An issue link gets a comment, a project link a new issue. The transcript and the audio, those
+the Settings send, are uploaded to the project first, and the summary links them. A failed run
+keeps the audio it uploaded, so Retry to the same project doesn't upload it again. Audio over
+the server's upload limit is left out, with a note.
 
 The Settings hand glab a token here, and ask whether it is logged in: glab holds the login.
 """
@@ -254,24 +254,30 @@ def upload_audio(target: Target, mixed: Path, uploads: dict[str, str], log: Path
 def send(
     recording_id: str, target: Target, uploads: dict[str, str], log: Path
 ) -> tuple[str, str | None]:
-    """Uploads the transcript and, unless uploads has it, the audio, adding each as it is done,
-    then posts the summary.
+    """Uploads the transcript and, unless uploads has it, the audio, those the Settings send,
+    adding each as it is done, then posts the summary.
 
     Returns the link to the comment or issue, and a note on what was left out.
     """
     folder = store.recording_dir(recording_id)
+    # Audio the Settings leave out was left out on purpose: no note says so.
+    sending = [
+        what for what in (settings.TRANSCRIPT, settings.AUDIO) if settings.sends(ACTION, what)
+    ]
     note = None
     with tempfile.TemporaryDirectory(dir=folder, prefix=".publish-") as work:
-        copy = Path(work) / f"{recording_id}.transcript.md"
-        shutil.copyfile(folder / store.TRANSCRIPT, copy)
-        uploads["transcript"] = upload(target, "transcript", copy, log)
-        if "audio" not in uploads and store.holds_audio(recording_id):
-            mixed = agaric.mix(folder, Path(work), log)
-            note = upload_audio(target, mixed, uploads, log)
-        elif "audio" not in uploads:
-            note = agaric.AUDIO_LEFT_OUT
+        if settings.TRANSCRIPT in sending:
+            copy = Path(work) / f"{recording_id}.transcript.md"
+            shutil.copyfile(folder / store.TRANSCRIPT, copy)
+            uploads[settings.TRANSCRIPT] = upload(target, "transcript", copy, log)
+        if settings.AUDIO in sending and settings.AUDIO not in uploads:
+            if store.holds_audio(recording_id):
+                mixed = agaric.mix(folder, Path(work), log)
+                note = upload_audio(target, mixed, uploads, log)
+            else:
+                note = agaric.AUDIO_LEFT_OUT
     summary = (folder / store.SUMMARY).read_text(encoding="utf-8").strip()
-    links = [uploads[what] for what in ("transcript", "audio") if what in uploads]
+    links = [uploads[what] for what in sending if what in uploads]
     body = "\n\n".join([summary, *links]) + "\n"
     # --raw-field, never --field: --field reads the file that a value starting with @ names.
     if target.issue is None:

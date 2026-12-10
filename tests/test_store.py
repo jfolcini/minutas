@@ -717,6 +717,18 @@ def test_status_takes_transcribe_and_failed_from_the_latest_runs() -> None:
     assert recent[0]["failed"] == ["publish_agaric", "publish_gitlab", "publish_github"]
 
 
+def test_status_leaves_out_the_failures_of_a_publisher_the_settings_turn_off() -> None:
+    recording_id = make_stopped(START)
+    write_runs(recording_id, [a_run("publish_gitlab", "failed"), a_run("publish_github", "failed")])
+    settings.set_publishes("publish_gitlab", on=False)
+
+    store.write_status()
+
+    recent = read_status()["recent"]
+    assert isinstance(recent, list)
+    assert recent[0]["failed"] == ["publish_github"]
+
+
 def test_status_says_how_far_the_latest_transcription_has_got() -> None:
     recording_id = make_stopped(START)
     progress = {"phase": "identifying speakers", "percent": 40}

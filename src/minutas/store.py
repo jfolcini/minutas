@@ -605,7 +605,12 @@ def recent_entry(recording: Recording, runs: list[Run], *, idle: bool) -> dict[s
         "incomplete": recording["incomplete"],
         "transcribe": latest.get("transcribe"),
         "progress": transcriptions[-1].get("progress") if transcriptions else None,
-        "failed": [action for action in ACTIONS if latest.get(action) == "failed"],
+        # A publisher the Settings turn off has no button left to clear its failure with.
+        "failed": [
+            action
+            for action in ACTIONS
+            if latest.get(action) == "failed" and settings.publishes(action)
+        ],
         "continuable": idle
         and continue_refusal(recording, runs, audio_kept(recording["id"])) is None,
     }

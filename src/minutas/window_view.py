@@ -106,6 +106,8 @@ class ActionView:
     link: str | None = None
     # How much of what the running run is doing is done, from 0 to 1; None when none is running.
     progress: float | None = None
+    # False for a publisher the Settings turn off: the window leaves out its row.
+    shown: bool = True
 
 
 @dataclass(frozen=True)
@@ -371,6 +373,7 @@ def row(  # noqa: PLR0913 - each is a separate input to the row; all after track
     running: Collection[str],
     missing_tools: Mapping[str, str],
     age_limit_days: int | None = None,
+    turned_off: Collection[str] = (),
 ) -> RowView:
     """The row of a recording.
 
@@ -378,7 +381,8 @@ def row(  # noqa: PLR0913 - each is a separate input to the row; all after track
     running, whatever the run log says so far. missing_tools: by action, why the tool it runs
     is missing or too old, and how to install one that will do; empty or left out when the
     window found one. age_limit_days: how long kept audio is kept; None when that is not
-    limited.
+    limited. turned_off: the publishers the Settings turn off, which the row leaves out, their
+    failures with them.
     """
     summarizer_missing = missing_tools.get(SUMMARIZE, "")
     glab_problem = missing_tools.get(PUBLISH_GITLAB, "")
@@ -458,6 +462,8 @@ def row(  # noqa: PLR0913 - each is a separate input to the row; all after track
         tool_problem=gh_problem,
         disabled=still_recording or gh_problem or no_summary,
     )
+    publish_gitlab = replace(publish_gitlab, shown=PUBLISH_GITLAB not in turned_off)
+    publish_github = replace(publish_github, shown=PUBLISH_GITHUB not in turned_off)
 
     kept_until = ""
     if age_limit_days is not None and tracks and store.may_lose_audio(recording, runs):
@@ -472,8 +478,8 @@ def row(  # noqa: PLR0913 - each is a separate input to the row; all after track
         warning=transcribe.failed
         or last_summary.failed
         or last_publish.failed
-        or gitlab_failed
-        or github_failed,
+        or (gitlab_failed and publish_gitlab.shown)
+        or (github_failed and publish_github.shown),
         tracks=tuple(
             TrackView(
                 key=key,

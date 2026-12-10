@@ -282,6 +282,31 @@ def test_publish_without_a_transcript_sends_the_audio_alone(system: FakeSystem) 
 
 
 @pytest.mark.usefixtures("configured")
+def test_publish_leaves_out_the_audio_the_settings_turn_off_without_a_note(
+    system: FakeSystem,
+) -> None:
+    settings.set_sends("publish_agaric", settings.AUDIO, on=False)
+    recording_id = recording()
+
+    assert agaric.publish(recording_id, PUBLISHED) is True
+
+    assert sorted(system.calls[1].arguments) == ["date", "space_id", "title", "transcript_path"]
+    assert [args[0] for args in system.commands] == ["agaric-mcp", "agaric-mcp"]
+    run = runs(recording_id)[0]
+    assert (run["status"], run.get("note")) == ("succeeded", None)
+
+
+@pytest.mark.usefixtures("configured")
+def test_publish_leaves_out_the_transcript_the_settings_turn_off(system: FakeSystem) -> None:
+    settings.set_sends("publish_agaric", settings.TRANSCRIPT, on=False)
+    recording_id = recording()
+
+    assert agaric.publish(recording_id, PUBLISHED) is True
+
+    assert sorted(system.calls[1].arguments) == ["audio_path", "date", "space_id", "title"]
+
+
+@pytest.mark.usefixtures("configured")
 def test_publish_dates_the_page_by_the_local_start_date(system: FakeSystem) -> None:
     # Half past midnight in Madrid is still the day before in UTC.
     recording_id = recording(datetime(2026, 11, 18, 0, 30, tzinfo=timezone(timedelta(hours=1))))

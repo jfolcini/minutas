@@ -340,6 +340,11 @@ def closed(shown: window.HistoryWindow, picker: Gtk.MenuButton, popover: Gtk.Pop
     assert focus.get_parent() is picker
 
 
+def status_failed() -> object:
+    status = json.loads((store.data_dir() / "status.json").read_text())
+    return status["recent"][0]["failed"]
+
+
 def status_names() -> list[object]:
     status = json.loads((store.data_dir() / "status.json").read_text())
     return [entry["name"] for entry in status["recent"]]
@@ -2251,6 +2256,21 @@ def test_publish_to_github_says_what_the_link_will_get_and_posts_there(
     assert desktop_calls.opened == [output]
 
 
+def test_publish_to_github_without_the_transcript_mentions_no_gist(
+    history: Callable[[], window.HistoryWindow],
+) -> None:
+    settings.set_sends("publish_github", settings.TRANSCRIPT, on=False)
+    recording(SUMMARIZED)
+    shown = history()
+    expand(shown)
+
+    dialog, entry = github_dialog(shown, "Publish…")
+    entry.set_text(GITHUB_ISSUE)
+
+    assert dialog.get_body() == "Comments on issue #7 of owner/repo"
+    press(dialog, "Cancel")
+
+
 def test_publish_to_github_starts_from_the_last_runs_link_else_the_default_one(
     history: Callable[[], window.HistoryWindow], publish: FakePublish
 ) -> None:
@@ -4031,6 +4051,136 @@ def test_my_name_puts_my_lines_under_it_in_every_transcript_and_empty_puts_back_
 
     assert (settings.my_name(), dialog.my_name.get_text()) == (None, "")
     assert "[00:00:11] **Me:** Dale.\n" in read_transcript()
+    dialog.close()
+
+
+def settings_group(dialog: window.SettingsDialog, title: str) -> Adw.PreferencesGroup:
+    [group] = [
+        group
+        for group in descendants(dialog)
+        if isinstance(group, Adw.PreferencesGroup) and group.get_title() == title
+    ]
+    return group
+
+
+def switches(group: Adw.PreferencesGroup) -> dict[str, Adw.SwitchRow]:
+    """The group's switches, by title."""
+    return {row.get_title(): row for row in descendants(group) if isinstance(row, Adw.SwitchRow)}
+
+
+def shown_rows(group: Adw.PreferencesGroup) -> list[str]:
+    """The titles of the group's rows on show."""
+    return [
+        row.get_title()
+        for row in descendants(group)
+        if isinstance(row, Adw.PreferencesRow) and row.is_visible()
+    ]
+
+
+@pytest.mark.parametrize(
+    ("title", "action", "rows", "note"),
+    [
+        (
+            "GitLab",
+            "publish_gitlab",
+            [
+                "Publish to GitLab",
+                "Default project or issue link",
+                window.PASTE_GITLAB,
+                "Send the audio",
+                "Send the transcript",
+            ],
+            window.GITLAB_NOTE,
+        ),
+        (
+            "GitHub",
+            "publish_github",
+            ["Publish to GitHub", "Default link", "Send the transcript"],
+            window.GITHUB_LINK_NOTE,
+        ),
+    ],
+)
+def test_a_publisher_turned_off_leaves_the_window_and_the_settings_but_its_switch(
+    history: Callable[[], window.HistoryWindow],
+    title: str,
+    action: str,
+    rows: list[str],
+    note: str,
+) -> None:
+    recording([*SUMMARIZED, run(action, "failed", error="No access")])
+    shown = history()
+    expand(shown)
+    publisher = getattr(shown.details[FIRST], action).row
+    assert (publisher.get_visible(), shown.rows[FIRST].warning.get_visible()) == (True, True)
+    dialog = open_settings(shown)
+    group = settings_group(dialog, title)
+    assert shown_rows(group) == rows
+    assert note in str(group.get_description())
+
+    switches(group)[rows[0]].set_active(False)
+
+    assert settings.publishes(action) is False
+    assert (shown_rows(group), group.get_description()) == ([rows[0]], "")
+    assert (publisher.get_visible(), shown.rows[FIRST].warning.get_visible()) == (False, False)
+    assert status_failed() == []
+
+    switches(group)[rows[0]].set_active(True)
+
+    assert settings.publishes(action) is True
+    wait_until(lambda: note in str(group.get_description()))
+    assert shown_rows(group) == rows
+    assert (publisher.get_visible(), shown.rows[FIRST].warning.get_visible()) == (True, True)
+    assert status_failed() == [action]
+    dialog.close()
+
+
+def test_a_publisher_off_when_the_settings_open_shows_only_its_switch(
+    history: Callable[[], window.HistoryWindow],
+) -> None:
+    settings.set_publishes("publish_gitlab", on=False)
+    recording(SUMMARIZED)
+    shown = history()
+    expand(shown)
+    dialog = open_settings(shown)
+
+    group = settings_group(dialog, "GitLab")
+    assert (shown_rows(group), group.get_description()) == (["Publish to GitLab"], "")
+    # Nothing asks glab for a login GitLab, turned off, has no use for.
+    assert dialog.glab_asked == 1
+    assert shown.details[FIRST].publish_gitlab.row.get_visible() is False
+    dialog.close()
+
+
+def test_the_send_switches_save_what_each_publisher_sends_with_the_summary(
+    history: Callable[[], window.HistoryWindow],
+) -> None:
+    settings.set_sends("publish_gitlab", settings.AUDIO, on=False)
+    shown = history()
+    dialog = open_settings(shown)
+    sends = {
+        (title, name): row
+        for title in ("Agaric", "GitLab", "GitHub")
+        for name, row in switches(settings_group(dialog, title)).items()
+        if name.startswith("Send")
+    }
+    assert {key: row.get_active() for key, row in sends.items()} == {
+        ("Agaric", "Send the audio"): True,
+        ("Agaric", "Send the transcript"): True,
+        ("GitLab", "Send the audio"): False,
+        ("GitLab", "Send the transcript"): True,
+        ("GitHub", "Send the transcript"): True,
+    }
+
+    for row in sends.values():
+        row.set_active(not row.get_active())
+
+    assert [
+        settings.sends("publish_agaric", settings.AUDIO),
+        settings.sends("publish_agaric", settings.TRANSCRIPT),
+        settings.sends("publish_gitlab", settings.AUDIO),
+        settings.sends("publish_gitlab", settings.TRANSCRIPT),
+        settings.sends("publish_github", settings.TRANSCRIPT),
+    ] == [False, False, True, False, False]
     dialog.close()
 
 

@@ -236,16 +236,17 @@ def mix(folder: Path, work: Path, log: Path) -> Path:
 
 @contextmanager
 def meeting_files(folder: Path, log: Path) -> Generator[dict[str, str]]:
-    """The mixed tracks and a copy of the transcript, removed afterwards.
+    """The mixed tracks and a copy of the transcript, those the Settings send, removed
+    afterwards.
 
     Both are named after the recording, so Agaric pairs them even on a page that already holds
     another recording.
     """
     with tempfile.TemporaryDirectory(dir=folder, prefix=".publish-") as work:
         files: dict[str, str] = {}
-        if store.holds_audio(folder.name):
+        if settings.sends(ACTION, settings.AUDIO) and store.holds_audio(folder.name):
             files["audio_path"] = str(mix(folder, Path(work), log))
-        if (folder / TRANSCRIPT).is_file():
+        if settings.sends(ACTION, settings.TRANSCRIPT) and (folder / TRANSCRIPT).is_file():
             copy = Path(work) / f"{folder.name}.md"
             shutil.copyfile(folder / TRANSCRIPT, copy)
             files["transcript_path"] = str(copy)
@@ -339,7 +340,9 @@ def send(recording_id: str, runs: list[store.Run], page: str | None, log: Path) 
         raise AgaricError(taken, store.Choice(kind="name_taken", page_id=holder)) from None
     with unexpected():
         made = MEETING.validate_python(answer)
-    note = None if "audio_path" in files else AUDIO_LEFT_OUT
+    # Audio the Settings leave out was left out on purpose: no note says so.
+    wanted = settings.sends(ACTION, settings.AUDIO)
+    note = AUDIO_LEFT_OUT if wanted and "audio_path" not in files else None
     return Published(made["page_id"], title, made["recording_block_id"], summary_run, note)
 
 

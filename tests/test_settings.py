@@ -339,3 +339,51 @@ def test_a_hand_edited_name_of_my_own_that_is_no_name_is_none(value: object) -> 
     settings.save({"my_name": value})
 
     assert settings.my_name() is None
+
+
+PUBLISHERS = ("publish_agaric", "publish_gitlab", "publish_github")
+
+
+def test_every_publisher_and_what_it_sends_are_on_until_turned_off() -> None:
+    assert [settings.publishes(action) for action in PUBLISHERS] == [True, True, True]
+    assert [
+        settings.sends(action, attachment)
+        for action in PUBLISHERS
+        for attachment in (settings.AUDIO, settings.TRANSCRIPT)
+    ] == [True] * 6
+
+
+def test_turning_a_publisher_off_leaves_the_others_and_the_other_settings() -> None:
+    settings.set_agaric_space_id("01HZWORK")
+
+    settings.set_publishes("publish_gitlab", on=False)
+
+    assert [settings.publishes(action) for action in PUBLISHERS] == [True, False, True]
+    assert settings.agaric_space_id() == "01HZWORK"
+
+    settings.set_publishes("publish_gitlab", on=True)
+
+    assert settings.publishes("publish_gitlab") is True
+
+
+def test_leaving_out_one_attachment_of_one_publisher_leaves_the_rest() -> None:
+    settings.set_sends("publish_agaric", settings.AUDIO, on=False)
+
+    assert [
+        settings.sends(action, attachment)
+        for action in PUBLISHERS
+        for attachment in (settings.AUDIO, settings.TRANSCRIPT)
+    ] == [False, True, True, True, True, True]
+
+    settings.set_sends("publish_agaric", settings.AUDIO, on=True)
+
+    assert settings.sends("publish_agaric", settings.AUDIO) is True
+
+
+# Only a hand edit writes these; none turns off what the Settings' switch shows as on.
+@pytest.mark.parametrize("value", [None, 0, "false", [False]])
+def test_a_hand_edited_publish_switch_that_is_no_switch_is_on(value: object) -> None:
+    settings.save({"publish_github": value, "publish_github_transcript": value})
+
+    assert settings.publishes("publish_github") is True
+    assert settings.sends("publish_github", settings.TRANSCRIPT) is True

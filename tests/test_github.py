@@ -10,7 +10,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from minutas import github, store
+from minutas import github, settings, store
 
 START = datetime(2026, 11, 18, 13, 5, 42, tzinfo=UTC)
 FIRST = "2026-11-18T13-05-42"
@@ -146,6 +146,19 @@ def test_an_issue_link_gets_the_summary_as_a_comment_linking_a_secret_gist(
         }
     ]
     assert failed_in_status(recording_id) == []
+
+
+def test_a_transcript_the_settings_turn_off_gets_no_gist_and_the_summary_goes_alone(
+    system: FakeSystem,
+) -> None:
+    settings.set_sends("publish_github", settings.TRANSCRIPT, on=False)
+    recording_id = recording()
+
+    assert github.publish(recording_id, PUBLISHED, target()) is True
+
+    [comment] = system.calls
+    assert (comment.argv, comment.stdin) == (COMMENT_ON, f"{SUMMARY.strip()}\n")
+    assert runs(recording_id)[0]["status"] == "succeeded"
 
 
 def test_a_repository_link_gets_a_new_issue_titled_with_the_name_and_date(

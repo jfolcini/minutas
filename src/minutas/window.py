@@ -52,6 +52,8 @@ from minutas.window_view import (  # noqa: E402
 )
 
 APP_ID = "io.github.jfolcini.Minutas"
+# The publishers the Settings can turn off.
+PUBLISHERS = (PUBLISH_GITLAB, PUBLISH_GITHUB)
 # The program itself, as the recorder's and the worker's units run it.
 MINUTAS = [sys.executable, "-m", "minutas"]
 TRASH_WARNING = (
@@ -84,15 +86,20 @@ class LinkAsk(NamedTuple):
     ask: str
     not_a_link: str
     # Said under every answer; empty for none.
-    note: str
+    note: Callable[[], str]
     # The publish command's word for it.
     command: str
 
 
+def gist_note() -> str:
+    """What Publish to GitHub says of the transcript's gist; nothing when it sends none."""
+    return GIST_NOTE if settings.sends(PUBLISH_GITHUB, settings.TRANSCRIPT) else ""
+
+
 LINK_ASKS = {
-    PUBLISH_GITLAB: LinkAsk(gitlab.parse_link, ASK_LINK, NOT_A_LINK, "", "gitlab"),
+    PUBLISH_GITLAB: LinkAsk(gitlab.parse_link, ASK_LINK, NOT_A_LINK, lambda: "", "gitlab"),
     PUBLISH_GITHUB: LinkAsk(
-        github.parse_link, ASK_GITHUB_LINK, NOT_A_GITHUB_LINK, GIST_NOTE, "github"
+        github.parse_link, ASK_GITHUB_LINK, NOT_A_GITHUB_LINK, gist_note, "github"
     ),
 }
 GITHUB_LINK_NOTE = (
@@ -176,6 +183,7 @@ def load_views(running: Mapping[str, Collection[str]]) -> list[RowView]:
         PUBLISH_GITHUB: github.gh_problem(),
     }
     age_limit_days, _ = settings.audio_limits()
+    turned_off = [action for action in PUBLISHERS if not settings.publishes(action)]
     # Inside the lock, so a recording being discarded is seen whole or not at all.
     with store.lock():
         logs = worker.runs_by_recording()
@@ -192,6 +200,7 @@ def load_views(running: Mapping[str, Collection[str]]) -> list[RowView]:
                 running=[action for action, ids in running.items() if recording_id in ids],
                 missing_tools=missing_tools,
                 age_limit_days=age_limit_days,
+                turned_off=turned_off,
             )
             for recording_id, recording in recordings.items()
         ]
@@ -237,6 +246,21 @@ def limit_row(
     value.set_value(default if limit is None else limit)
     switch.add_row(value)
     return switch, value
+
+
+def sends_row(title: str, action: str, attachment: str, window: "HistoryWindow") -> Adw.SwitchRow:
+    """Whether the publisher sends the attachment with the summary, saved as it is flipped."""
+    row = Adw.SwitchRow(title=title, active=settings.sends(action, attachment))
+    row.connect("notify::active", window.sends_switched, action, attachment)
+    return row
+
+
+def publisher_row(action: str, window: "HistoryWindow") -> Adw.SwitchRow:
+    """Whether the Recordings window offers the publisher, saved as it is flipped."""
+    title = window_view.COMMAND_TITLES[action]
+    row = Adw.SwitchRow(title=title, active=settings.publishes(action))
+    row.connect("notify::active", window.publisher_switched, action)
+    return row
 
 
 def chosen_limit(switch: Adw.ExpanderRow, value: Adw.SpinRow) -> int | None:
@@ -315,11 +339,19 @@ class SettingsDialog(Adw.PreferencesDialog):
         self.pasted = Adw.PasswordEntryRow(title=PASTE_AGARIC, show_apply_button=True)
         self.pasted.connect("apply", window.agaric_pasted)
         self.space = SpaceRow(window.space_chosen)
-        for row in (self.token, self.pasted, self.space):
+        for row in (
+            self.token,
+            self.pasted,
+            self.space,
+            sends_row("Send the audio", PUBLISH, settings.AUDIO, window),
+            sends_row("Send the transcript", PUBLISH, settings.TRANSCRIPT, window),
+        ):
             self.agaric.add(row)
 
         self.gitlab = self.gitlab_group(window)
         self.github = self.github_group(window)
+        for action in PUBLISHERS:
+            self.show_publisher(action)
 
         age_limit_days, size_limit_gb = settings.audio_limits()
         self.age = limit_row("Age limit", "Days", age_limit_days, settings.AUDIO_AGE_LIMIT_DAYS)
@@ -436,9 +468,15 @@ class SettingsDialog(Adw.PreferencesDialog):
         # Left empty: glab keeps the token, and it is never shown back.
         self.gitlab_token = Adw.PasswordEntryRow(title=PASTE_GITLAB, show_apply_button=True)
         self.gitlab_token.connect("apply", window.gitlab_token_pasted)
-        group = Adw.PreferencesGroup(title="GitLab", description=ASKING_GLAB)
-        group.add(self.gitlab_link)
-        group.add(self.gitlab_token)
+        group = Adw.PreferencesGroup(title="GitLab")
+        self.gitlab_rows = (
+            self.gitlab_link,
+            self.gitlab_token,
+            sends_row("Send the audio", PUBLISH_GITLAB, settings.AUDIO, window),
+            sends_row("Send the transcript", PUBLISH_GITLAB, settings.TRANSCRIPT, window),
+        )
+        for row in (publisher_row(PUBLISH_GITLAB, window), *self.gitlab_rows):
+            group.add(row)
         return group
 
     def github_group(self, window: "HistoryWindow") -> Adw.PreferencesGroup:
@@ -447,9 +485,27 @@ class SettingsDialog(Adw.PreferencesDialog):
             title="Default link", text=settings.github_link() or "", show_apply_button=True
         )
         self.github_link.connect("apply", window.github_link_set)
-        group = Adw.PreferencesGroup(title="GitHub", description=GITHUB_LINK_NOTE)
-        group.add(self.github_link)
+        group = Adw.PreferencesGroup(title="GitHub")
+        self.github_rows = (
+            self.github_link,
+            sends_row("Send the transcript", PUBLISH_GITHUB, settings.TRANSCRIPT, window),
+        )
+        for row in (publisher_row(PUBLISH_GITHUB, window), *self.github_rows):
+            group.add(row)
         return group
+
+    def show_publisher(self, action: str) -> None:
+        """A publisher's settings while it is on; only its switch while it is off."""
+        on = settings.publishes(action)
+        if action == PUBLISH_GITLAB:
+            group, rows, note = self.gitlab, self.gitlab_rows, ASKING_GLAB
+            # An answer glab has still to give is for the group as it was.
+            self.glab_asked += 1
+        else:
+            group, rows, note = self.github, self.github_rows, GITHUB_LINK_NOTE
+        group.set_description(note if on else "")
+        for row in rows:
+            row.set_visible(on)
 
     def show_skill(self) -> None:
         chosen = settings.summary_skill()
@@ -655,6 +711,7 @@ class ActionControls:
             self.row.add_suffix(control)
 
     def display(self, view: ActionView) -> None:
+        self.row.set_visible(view.shown)
         self.row.set_subtitle(view.result)
         self.progress.set_visible(view.progress is not None)
         self.progress.set_fraction(view.progress or 0.0)
@@ -1291,7 +1348,8 @@ class HistoryWindow(Adw.ApplicationWindow):
         dialog.present(self)
         self.offer_models(dialog)
         self.ask_agaric(["--list-spaces"], None, self.spaces_listed, dialog)
-        self.ask_glab(None, dialog)
+        if settings.publishes(PUBLISH_GITLAB):
+            self.ask_glab(None, dialog)
 
     def offer_models(self, dialog: SettingsDialog) -> None:
         """Offers the chosen summarizer's models: Claude Code's own, or those Devin lists."""
@@ -1530,6 +1588,21 @@ class HistoryWindow(Adw.ApplicationWindow):
         # The recording in progress follows too: its recorder reads it each second it is silent.
         settings.set_silence_reminder_minutes(chosen_limit(*settings_of(row).silence))
 
+    def sends_switched(
+        self, row: Adw.SwitchRow, _property: object, action: str, attachment: str
+    ) -> None:
+        settings.set_sends(action, attachment, on=row.get_active())
+
+    def publisher_switched(self, row: Adw.SwitchRow, _property: object, action: str) -> None:
+        settings.set_publishes(action, on=row.get_active())
+        dialog = settings_of(row)
+        dialog.show_publisher(action)
+        if action == PUBLISH_GITLAB and row.get_active():
+            self.ask_glab(None, dialog)
+        # The rows, and the top bar's warning marks, follow at once.
+        self.refresh()
+        store.write_status()
+
     def echo_cancel_switched(self, row: Adw.SwitchRow, _property: object) -> None:
         settings.set_echo_cancel(on=row.get_active())
 
@@ -1733,7 +1806,8 @@ class HistoryWindow(Adw.ApplicationWindow):
         typed = entry.get_text().strip()
         target = asks.parse(typed)
         said = target.plan if target is not None else (asks.not_a_link if typed else asks.ask)
-        dialog.set_body(f"{said}\n\n{asks.note}" if asks.note else said)
+        note = asks.note()
+        dialog.set_body(f"{said}\n\n{note}" if note else said)
         dialog.set_response_enabled("publish", target is not None)
 
     def link_chosen(

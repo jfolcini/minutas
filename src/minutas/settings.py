@@ -15,6 +15,8 @@ AGARIC_KEYRING_USERNAME = "agaric"
 # Kept audio is bounded until a limit is turned off, which saves it as None.
 AUDIO_AGE_LIMIT_DAYS = 30
 AUDIO_SIZE_LIMIT_GB = 5
+# What a publish can send with the summary, each until its switch in the Settings is turned off.
+AUDIO, TRANSCRIPT = "audio", "transcript"
 # How many recordings the top-bar menu lists, newest first. It announces a ready transcript or a
 # failed run only for those, so it lists one at least.
 RECENT_IN_MENU = 5
@@ -212,6 +214,25 @@ def github_link() -> str | None:
 
 def set_github_link(link: str | None) -> None:
     save({"github_link": link})
+
+
+def publishes(action: str) -> bool:
+    """Whether the Recordings window offers the publish action; on until turned off."""
+    # Only a hand edit saves anything but a switch's state, and only off turns it off.
+    return load().get(action) is not False
+
+
+def set_publishes(action: str, *, on: bool) -> None:
+    save({action: on})
+
+
+def sends(action: str, attachment: str) -> bool:
+    """Whether the publish action sends the attachment, AUDIO or TRANSCRIPT, with the summary."""
+    return load().get(f"{action}_{attachment}") is not False
+
+
+def set_sends(action: str, attachment: str, *, on: bool) -> None:
+    save({f"{action}_{attachment}": on})
 
 
 def agaric_token() -> str | None:
