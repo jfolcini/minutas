@@ -145,6 +145,12 @@ MY_NAME_NOTE = (
     "Your own lines in the transcripts go under this name, or under Me while it is empty. What "
     "was published keeps the name it went with."
 )
+MARKDOWN_NOTE = (
+    "Each transcribed meeting is written into this folder as a Markdown note, with its summary "
+    "once there is one, for Obsidian, Logseq or any other tool to read. Minutas writes the note "
+    "again whenever the meeting changes, so edit a copy."
+)
+MARKDOWN_OFF = "Off"
 CONTEXT_NOTE = (
     "Glossaries, background and references a summary can rely on, a Markdown file each, ticked "
     "in the Summarize menu. Links aren't followed: the summarizer reads nothing but its prompt, "
@@ -321,6 +327,16 @@ class SettingsDialog(Adw.PreferencesDialog):
         self.model_handler = self.model.connect("notify::selected", window.model_chosen)
         self.effort = Adw.ComboRow(title="Effort", visible=False)
         self.effort_handler = self.effort.connect("notify::selected", window.effort_chosen)
+        # A local model's server and name, typed: no command lists them.
+        self.server = Adw.EntryRow(
+            title="Server", text=settings.local_server(), show_apply_button=True, visible=False
+        )
+        self.server.connect("apply", window.server_applied)
+        self.local_model = Adw.EntryRow(
+            title="Model name", text=settings.local_model() or "", show_apply_button=True
+        )
+        self.local_model.set_visible(False)
+        self.local_model.connect("apply", window.local_model_applied)
         # A path is shown as written: its "&" is no markup.
         self.skill = Adw.ActionRow(title="Skill", subtitle_selectable=True, use_markup=False)
         self.skill.add_suffix(button("Open", window.open_skill))
@@ -329,7 +345,14 @@ class SettingsDialog(Adw.PreferencesDialog):
         self.skill.add_suffix(self.built_in)
         self.show_skill()
         summary = Adw.PreferencesGroup(title="Summary")
-        for row in (self.summarizer, self.model, self.effort, self.skill):
+        for row in (
+            self.summarizer,
+            self.model,
+            self.effort,
+            self.server,
+            self.local_model,
+            self.skill,
+        ):
             summary.add(row)
 
         self.agaric = Adw.PreferencesGroup(title="Agaric", description=ASKING_AGARIC)
@@ -376,6 +399,7 @@ class SettingsDialog(Adw.PreferencesDialog):
         for group in (
             self.recording_group(window),
             self.transcripts_group(window),
+            self.markdown_group(window),
             summary,
             self.context_group(window),
             self.agaric,
@@ -429,6 +453,23 @@ class SettingsDialog(Adw.PreferencesDialog):
         group = Adw.PreferencesGroup(title="Transcripts", description=MY_NAME_NOTE)
         group.add(self.my_name)
         return group
+
+    def markdown_group(self, window: "HistoryWindow") -> Adw.PreferencesGroup:
+        """The folder each meeting is written into as a note, with Choose… and Turn off."""
+        # A path is shown as written: its "&" is no markup.
+        self.markdown = Adw.ActionRow(title="Folder", subtitle_selectable=True, use_markup=False)
+        self.markdown.add_suffix(button("Choose…", window.choose_markdown_folder))
+        self.markdown_off = button("Turn off", window.turn_off_markdown)
+        self.markdown.add_suffix(self.markdown_off)
+        self.show_markdown()
+        group = Adw.PreferencesGroup(title="Markdown notes", description=MARKDOWN_NOTE)
+        group.add(self.markdown)
+        return group
+
+    def show_markdown(self) -> None:
+        chosen = settings.markdown_folder()
+        self.markdown.set_subtitle(MARKDOWN_OFF if chosen is None else chosen)
+        self.markdown_off.set_visible(chosen is not None)
 
     def top_bar_group(self, window: "HistoryWindow") -> Adw.PreferencesGroup:
         """How many recent recordings the top-bar menu lists."""
@@ -512,6 +553,15 @@ class SettingsDialog(Adw.PreferencesDialog):
         self.skill.set_subtitle(BUILT_IN_SKILL if chosen is None else chosen)
         self.built_in.set_visible(chosen is not None)
 
+    def offer_local(self, *, local: bool) -> None:
+        """The server and the model's name for a local model, in place of the model and effort
+        the other summarizers choose from."""
+        self.model.set_visible(not local)
+        if local:
+            self.effort.set_visible(False)
+        self.server.set_visible(local)
+        self.local_model.set_visible(local)
+
     def models_unknown(self, problem: str) -> None:
         """No model to choose, and why: Devin has yet to list its own, or can't."""
         self.found = []
@@ -559,6 +609,23 @@ class SettingsDialog(Adw.PreferencesDialog):
         """The model and effort chosen, as Devin names them; None for its default."""
         efforts = self.efforts()
         return efforts[self.effort.get_selected()][1] if efforts else None
+
+
+def chosen_path(
+    finish: Callable[[Gio.AsyncResult], Gio.File | None],
+    result: Gio.AsyncResult,
+    shown: SettingsDialog,
+) -> str | None:
+    """The path of the file or folder a file dialog chose; None when it was dismissed, failed,
+    which the Settings say, or chose one that isn't on this computer and so has no path to
+    keep."""
+    try:
+        chosen = finish(result)
+    except GLib.Error as error:
+        if not error.matches(Gtk.dialog_error_quark(), Gtk.DialogError.DISMISSED):
+            shown.add_toast(Adw.Toast(title=error.message, use_markup=False))
+        return None
+    return None if chosen is None else chosen.get_path()
 
 
 def settings_of(widget: Gtk.Widget) -> SettingsDialog:
@@ -1352,7 +1419,12 @@ class HistoryWindow(Adw.ApplicationWindow):
             self.ask_glab(None, dialog)
 
     def offer_models(self, dialog: SettingsDialog) -> None:
-        """Offers the chosen summarizer's models: Claude Code's own, or those Devin lists."""
+        """Offers the chosen summarizer's models: Claude Code's own, those Devin lists, or a
+        local model's name to type."""
+        local = summarizer.chosen().command == summarizer.LOCAL
+        dialog.offer_local(local=local)
+        if local:
+            return
         if summarizer.chosen().command == summarizer.CLAUDE:
             dialog.offer_claude()
             return
@@ -1406,6 +1478,21 @@ class HistoryWindow(Adw.ApplicationWindow):
             return
         settings.set_summary_model(settings_of(row).chosen_model())
 
+    def server_applied(self, entry: Adw.EntryRow) -> None:
+        address = entry.get_text().strip()
+        if address and not summarizer.http_address(address):
+            said = summarizer.NOT_HTTP.format(address=address)
+            settings_of(entry).add_toast(Adw.Toast(title=said, use_markup=False))
+            return
+        # Emptied, it goes back to Ollama's.
+        settings.set_local_server(address or None)
+        entry.set_text(settings.local_server())
+
+    def local_model_applied(self, entry: Adw.EntryRow) -> None:
+        settings.set_local_model(entry.get_text().strip() or None)
+        # Summarize is off while no model is named.
+        self.refresh()
+
     def choose_skill(self, chooser: Gtk.Button) -> None:
         markdown = Gtk.FileFilter(name="Markdown", patterns=["*.md"], mime_types=["text/markdown"])
         dialog = Gtk.FileDialog(title="Summary skill", default_filter=markdown)
@@ -1414,16 +1501,28 @@ class HistoryWindow(Adw.ApplicationWindow):
     def skill_chosen(
         self, dialog: Gtk.FileDialog, result: Gio.AsyncResult, shown: SettingsDialog
     ) -> None:
-        try:
-            path = dialog.open_finish(result).get_path()
-        except GLib.Error as error:
-            if not error.matches(Gtk.dialog_error_quark(), Gtk.DialogError.DISMISSED):
-                shown.add_toast(Adw.Toast(title=error.message, use_markup=False))
-            return
-        # Only a file on this computer has a path to keep.
+        path = chosen_path(dialog.open_finish, result, shown)
         if path is not None:
             settings.set_summary_skill(path)
             shown.show_skill()
+
+    def choose_markdown_folder(self, chooser: Gtk.Button) -> None:
+        dialog = Gtk.FileDialog(title="Markdown folder")
+        dialog.select_folder(self, None, self.markdown_folder_chosen, settings_of(chooser))
+
+    def markdown_folder_chosen(
+        self, dialog: Gtk.FileDialog, result: Gio.AsyncResult, shown: SettingsDialog
+    ) -> None:
+        path = chosen_path(dialog.select_folder_finish, result, shown)
+        if path is not None:
+            settings.set_markdown_folder(path)
+            # The meetings transcribed before it was chosen get their notes too.
+            store.mirror_all()
+            shown.show_markdown()
+
+    def turn_off_markdown(self, off: Gtk.Button) -> None:
+        settings.set_markdown_folder(None)
+        settings_of(off).show_markdown()
 
     def open_skill(self, _button: Gtk.Button) -> None:
         self.open(Gio.File.new_for_path(settings.summary_skill() or str(summarizer.BUILT_IN_SKILL)))

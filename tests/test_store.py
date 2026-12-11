@@ -1720,3 +1720,145 @@ def test_close_abandoned_on_a_continued_recording_stops_at_the_last_audio_writte
     recording = store.load_recording(recording_id)
     assert (recording["stopped_at"], recording["incomplete"]) == ("2026-11-18T13:07:52+00:00", True)
     assert store.duration_seconds(recording) == 90
+
+
+def notes_folder(tmp_path: Path) -> Path:
+    folder = tmp_path / "vault"
+    folder.mkdir()
+    settings.set_markdown_folder(str(folder))
+    return folder
+
+
+def notes_in(folder: Path) -> dict[str, str]:
+    return {note.name: note.read_text(encoding="utf-8") for note in sorted(folder.iterdir())}
+
+
+def test_no_markdown_folder_writes_no_note() -> None:
+    recording_id = make_stopped(START)
+    write_segments(recording_id, SAID[:1])
+
+    store.write_transcript(recording_id)
+
+    assert "note" not in store.load_recording(recording_id)
+
+
+def test_a_transcript_is_written_into_the_markdown_folder_as_a_note(tmp_path: Path) -> None:
+    folder = notes_folder(tmp_path)
+    recording_id = make_stopped(START)
+    store.set_calendar_event(recording_id, "Weekly sync", ["Ana Díaz", "Bob Ruiz"])
+    write_segments(recording_id, SAID[:2])
+
+    store.write_transcript(recording_id)
+
+    assert notes_in(folder) == {
+        "2026-11-18 13-05 Weekly sync.md": (
+            "---\n"
+            'title: "Weekly sync"\n'
+            'date: "2026-11-18"\n'
+            'attendees: ["Ana Díaz", "Bob Ruiz"]\n'
+            'tags: ["meeting"]\n'
+            "---\n"
+            "\n"
+            "# Weekly sync\n"
+            "\n"
+            "## Transcript\n"
+            "\n"
+            "[00:00:04] **Speaker 1:** Arrancamos con el release.\n"
+            "\n"
+            "[00:00:11] **Me:** CI is green since this morning.\n"
+        )
+    }
+    assert store.load_recording(recording_id).get("note") == "2026-11-18 13-05 Weekly sync.md"
+
+
+def test_a_recording_not_transcribed_yet_has_no_note(tmp_path: Path) -> None:
+    folder = notes_folder(tmp_path)
+    recording_id = make_stopped(START)
+
+    store.set_calendar_event(recording_id, "Weekly sync", [])
+    store.set_typed_name(recording_id, "Planning")
+
+    assert notes_in(folder) == {}
+
+
+def test_the_note_takes_the_summary_and_a_new_name_replaces_the_old_note(tmp_path: Path) -> None:
+    folder = notes_folder(tmp_path)
+    recording_id = make_stopped(START)
+    write_segments(recording_id, [said(1.0, "Me", "Hola.")])
+    store.write_transcript(recording_id)
+    (store.recording_dir(recording_id) / "summary.md").write_text("Shipped it.\n")
+
+    store.set_typed_name(recording_id, "Release/2.0")
+
+    assert notes_in(folder) == {
+        "2026-11-18 13-05 Release-2.0.md": (
+            '---\ntitle: "Release/2.0"\ndate: "2026-11-18"\nattendees: []\ntags: ["meeting"]\n'
+            "---\n\n# Release/2.0\n\n## Summary\n\nShipped it.\n\n"
+            "## Transcript\n\n[00:00:01] **Me:** Hola.\n"
+        )
+    }
+
+
+def test_mirror_recording_writes_the_note_as_the_recording_is_now(tmp_path: Path) -> None:
+    folder = notes_folder(tmp_path)
+    recording_id = make_stopped(START)
+    write_segments(recording_id, [said(1.0, "Me", "Hola.")])
+    store.write_transcript(recording_id)
+    (store.recording_dir(recording_id) / "summary.md").write_text("Shipped it.\n")
+
+    store.mirror_recording(recording_id)
+
+    assert "## Summary\n\nShipped it.\n\n" in notes_in(folder)["2026-11-18 13-05 Meeting.md"]
+
+
+def test_a_folder_that_cant_be_written_gets_the_note_at_the_next_change(tmp_path: Path) -> None:
+    folder = tmp_path / "unmounted"
+    settings.set_markdown_folder(str(folder))
+    recording_id = make_stopped(START)
+    write_segments(recording_id, [said(1.0, "Me", "Hola.")])
+
+    store.write_transcript(recording_id)
+
+    assert read_transcript(recording_id) == "[00:00:01] **Me:** Hola.\n"
+    assert "note" not in store.load_recording(recording_id)
+
+    folder.mkdir()
+    store.set_speaker_name(recording_id, "Speaker 1", "Ana")
+
+    assert list(notes_in(folder)) == ["2026-11-18 13-05 Meeting.md"]
+
+
+def test_mirror_all_writes_a_note_for_every_transcribed_recording(tmp_path: Path) -> None:
+    first, second = make_stopped(START), make_stopped(START + timedelta(hours=1))
+    make_stopped(START + timedelta(hours=2))
+    for recording_id in (first, second):
+        write_segments(recording_id, [said(1.0, "Me", "Hola.")])
+        store.write_transcript(recording_id)
+    folder = notes_folder(tmp_path)
+
+    store.mirror_all()
+
+    assert list(notes_in(folder)) == ["2026-11-18 13-05 Meeting.md", "2026-11-18 14-05 Meeting.md"]
+
+
+@given(name=st.text(min_size=1), attendees=st.lists(st.text()))
+def test_the_notes_properties_read_back_as_written(name: str, attendees: list[str]) -> None:
+    recording = store.Recording(
+        id="2026-11-18T13-05-42",
+        started_at="2026-11-18T13:05:42+00:00",
+        stopped_at=None,
+        incomplete=False,
+        name=name,
+        name_source="typed",
+        attendees=attendees,
+    )
+
+    front, _, _ = store.note(recording, None, "").removeprefix("---\n").partition("\n---\n")
+
+    properties = dict(line.split(": ", 1) for line in front.split("\n"))
+    assert {key: json.loads(value) for key, value in properties.items()} == {
+        "title": name,
+        "date": "2026-11-18",
+        "attendees": attendees,
+        "tags": ["meeting"],
+    }

@@ -3,8 +3,12 @@ import os
 import shutil
 import signal
 import subprocess
+import urllib.error
+import urllib.request
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from email.message import Message
+from io import BytesIO
 from pathlib import Path
 from typing import cast
 
@@ -845,6 +849,7 @@ def test_settings_offer_the_devin_cli_then_claude_code_with_claudes_models_and_e
     assert [(tool.command, tool.title) for tool in summarizer.TOOLS] == [
         ("devin", "Devin CLI"),
         ("claude", "Claude Code"),
+        ("local", "Local model (OpenAI-compatible)"),
     ]
     assert summarizer.CLAUDE_MODELS == (
         ("Claude's default", None),
@@ -992,3 +997,193 @@ def test_find_gives_the_place_of_a_models_family_and_effort(
     model: str, where: tuple[int, int] | None
 ) -> None:
     assert summarizer.find(FOUND, model) == where
+
+
+@pytest.mark.parametrize(
+    ("stdout", "note"),
+    [
+        ("Title: Release plan\n\nShip on Friday.\n", "2026-11-18 13-05 Release plan.md"),
+        ("Ship on Friday.\n", "2026-11-18 13-05 Meeting.md"),
+    ],
+)
+def test_the_summary_goes_into_the_meetings_note_with_or_without_a_title(
+    devin: FakeDevin, tmp_path: Path, stdout: str, note: str
+) -> None:
+    recording_id = recording()
+    folder = tmp_path / "vault"
+    folder.mkdir()
+    settings.set_markdown_folder(str(folder))
+    devin.answer = Answer(stdout=stdout)
+
+    assert summarizer.summarize(recording_id, SUMMARIZED, PROMPT) is True
+
+    assert [file.name for file in folder.iterdir()] == [note]
+    assert "## Summary\n\nShip on Friday.\n\n## Transcript" in (folder / note).read_text()
+
+
+def chat(content: str) -> str:
+    return json.dumps(
+        {"id": "chatcmpl-1", "choices": [{"index": 0, "message": {"content": content}}]}
+    )
+
+
+class FakeServer:
+    """Stands in for urlopen under the summarizer: an OpenAI-compatible server that answers as
+    told, or fails as told."""
+
+    def __init__(self) -> None:
+        self.asked: list[tuple[str, dict[str, object], dict[str, str], object]] = []
+        self.answer: str | OSError = chat(ANSWER)
+
+    def __call__(self, request: urllib.request.Request, *, timeout: object) -> BytesIO:
+        data = cast("bytes", request.data)
+        self.asked.append(
+            (request.full_url, json.loads(data), dict(request.header_items()), timeout)
+        )
+        if isinstance(self.answer, OSError):
+            raise self.answer
+        return BytesIO(self.answer.encode())
+
+
+@pytest.fixture
+def server(monkeypatch: pytest.MonkeyPatch) -> FakeServer:
+    fake = FakeServer()
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    settings.set_summarizer(summarizer.LOCAL)
+    settings.set_local_model("qwen3:8b")
+    return fake
+
+
+def log_of(recording_id: str) -> str:
+    return (store.recording_dir(recording_id) / "run-0.log").read_text()
+
+
+def test_the_local_model_is_asked_on_its_server_and_its_answer_is_the_summary(
+    server: FakeServer,
+) -> None:
+    recording_id = recording()
+
+    assert summarizer.summarize(recording_id, SUMMARIZED, PROMPT) is True
+
+    assert summary(recording_id) == "## Decisions\n\n- Ship on Friday.\n"
+    assert name_of(recording_id) == ("Release plan", "summary")
+    [(url, asked, headers, timeout)] = server.asked
+    assert url == "http://localhost:11434/v1/chat/completions"
+    assert asked["model"] == "qwen3:8b"
+    assert asked["stream"] is False
+    [message] = cast("list[dict[str, str]]", asked["messages"])
+    assert message["role"] == "user"
+    assert message["content"].startswith(f"{PROMPT}\n\nWrite it as this skill says:")
+    assert message["content"].endswith(f"The meeting's transcript:\n\n{TRANSCRIPT}")
+    assert headers == {"Content-type": "application/json"}
+    assert timeout == summarizer.TIMEOUT_SECONDS
+    assert log_of(recording_id) == (
+        f"POST http://localhost:11434/v1/chat/completions for qwen3:8b\n{chat(ANSWER)}\n"
+    )
+
+
+def test_the_servers_address_is_the_one_the_settings_give_without_its_last_slash(
+    server: FakeServer,
+) -> None:
+    settings.set_local_server("https://llm.example.org/v1/")
+
+    assert summarizer.summarize(recording(), SUMMARIZED, PROMPT) is True
+
+    assert server.asked[0][0] == "https://llm.example.org/v1/chat/completions"
+
+
+def failed_with(recording_id: str) -> object:
+    return runs(recording_id)[-1]["error"]
+
+
+def test_no_local_model_named_is_the_problem_and_asks_no_server(server: FakeServer) -> None:
+    settings.set_local_model(None)
+    recording_id = recording()
+
+    assert summarizer.problem() == summarizer.LOCAL_MISSING
+    assert summarizer.summarize(recording_id, SUMMARIZED, PROMPT) is False
+
+    assert failed_with(recording_id) == summarizer.LOCAL_MISSING
+    assert server.asked == []
+
+
+def test_a_named_local_model_is_no_problem_until_its_server_is_asked(server: FakeServer) -> None:
+    server.answer = urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
+
+    assert summarizer.problem() == ""
+    assert server.asked == []
+
+
+@pytest.mark.parametrize("address", ["file:///etc/passwd", "localhost:11434/v1"])
+def test_an_address_that_isnt_http_is_never_asked(server: FakeServer, address: str) -> None:
+    settings.set_local_server(address)
+    recording_id = recording()
+
+    assert summarizer.summarize(recording_id, SUMMARIZED, PROMPT) is False
+
+    assert failed_with(recording_id) == f"Not an http or https address: {address}"
+    assert server.asked == []
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        urllib.error.URLError(ConnectionRefusedError(111, "Connection refused")),
+        TimeoutError("timed out"),
+    ],
+)
+def test_a_server_that_doesnt_answer_says_to_start_it(server: FakeServer, error: OSError) -> None:
+    server.answer = error
+    recording_id = recording()
+
+    assert summarizer.summarize(recording_id, SUMMARIZED, PROMPT) is False
+
+    assert failed_with(recording_id) == summarizer.LOCAL_UNREACHABLE.format(
+        address="http://localhost:11434/v1"
+    )
+    assert log_of(recording_id).endswith(f"{error}\n")
+    assert not (store.recording_dir(recording_id) / "summary.md").exists()
+
+
+def test_a_server_that_refuses_says_its_status_and_details_hold_what_it_said(
+    server: FakeServer,
+) -> None:
+    said = BytesIO(b'{"error": "model \\"qwen3:8b\\" not found, try pulling it first"}')
+    server.answer = urllib.error.HTTPError(
+        "http://localhost:11434/v1/chat/completions", 404, "Not Found", Message(), said
+    )
+    recording_id = recording()
+
+    assert summarizer.summarize(recording_id, SUMMARIZED, PROMPT) is False
+
+    assert failed_with(recording_id) == "http://localhost:11434/v1 answered HTTP 404: see Details"
+    assert log_of(recording_id).endswith(
+        'HTTP 404\n{"error": "model \\"qwen3:8b\\" not found, try pulling it first"}\n'
+    )
+    # Read and closed: an answer left open warns when the collector finds it.
+    assert said.closed is True
+
+
+@pytest.mark.parametrize(
+    "answered",
+    ["not json", '{"choices": []}', '{"choices": [{"message": {"content": 7}}]}'],
+)
+def test_an_answer_of_another_shape_fails_the_run(server: FakeServer, answered: str) -> None:
+    server.answer = answered
+    recording_id = recording()
+
+    assert summarizer.summarize(recording_id, SUMMARIZED, PROMPT) is False
+
+    assert failed_with(recording_id) == summarizer.LOCAL_UNREADABLE
+    assert log_of(recording_id).endswith(f"{answered}\n")
+
+
+def test_an_empty_answer_from_the_local_model_fails_the_run(server: FakeServer) -> None:
+    server.answer = chat("  \n")
+    recording_id = recording()
+
+    assert summarizer.summarize(recording_id, SUMMARIZED, PROMPT) is False
+
+    assert (
+        failed_with(recording_id) == "The local model answered with an empty summary: see Details"
+    )

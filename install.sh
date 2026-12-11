@@ -308,7 +308,7 @@ step_summarizer() {
     return
   fi
   missing_tools+=(Summarizer)
-  report Summarizer "not installed; Summarize needs the Devin CLI or Claude Code. Install the Devin CLI with \`curl -fsSL https://cli.devin.ai/install.sh | bash\`, then log in with \`devin auth login\`; or Claude Code with \`curl -fsSL https://claude.ai/install.sh | bash\`, then log in with \`claude auth login\`"
+  report Summarizer "not installed; Summarize needs the Devin CLI or Claude Code. Install the Devin CLI with \`curl -fsSL https://cli.devin.ai/install.sh | bash\`, then log in with \`devin auth login\`; or Claude Code with \`curl -fsSL https://claude.ai/install.sh | bash\`, then log in with \`claude auth login\`; or summarize with a local model, Ollama's say, named in the Settings"
 }
 
 # What is left for the person to do, if anything.

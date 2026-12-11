@@ -387,3 +387,29 @@ def test_a_hand_edited_publish_switch_that_is_no_switch_is_on(value: object) -> 
 
     assert settings.publishes("publish_github") is True
     assert settings.sends("publish_github", settings.TRANSCRIPT) is True
+
+
+def test_the_markdown_folder_is_none_until_one_is_chosen() -> None:
+    assert settings.markdown_folder() is None
+
+    settings.set_markdown_folder("/home/me/vault")
+
+    assert settings.markdown_folder() == "/home/me/vault"
+
+
+def test_the_local_server_is_ollamas_until_another_is_given() -> None:
+    assert settings.local_server() == "http://localhost:11434/v1"
+
+    settings.set_local_server("http://gpu-box:8000/v1")
+    assert settings.local_server() == "http://gpu-box:8000/v1"
+
+    settings.set_local_server(None)
+    assert settings.local_server() == "http://localhost:11434/v1"
+
+
+def test_the_local_model_is_none_until_one_is_named() -> None:
+    assert settings.local_model() is None
+
+    settings.set_local_model("qwen3:8b")
+
+    assert settings.local_model() == "qwen3:8b"

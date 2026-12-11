@@ -23,6 +23,8 @@ RECENT_IN_MENU = 5
 MOST_RECENT_IN_MENU = 20
 # How long both tracks are quiet before the top bar reminds that it is still recording, in
 # minutes, until turned off, which saves it as None.
+# Where a local summarizer listens until the Settings say otherwise: Ollama's OpenAI-compatible API.
+LOCAL_SERVER = "http://localhost:11434/v1"
 SILENCE_REMINDER_MINUTES = 5
 LONGEST_SILENCE_REMINDER = 120
 
@@ -166,6 +168,24 @@ def set_claude_effort(effort: str | None) -> None:
     save({"claude_effort": effort})
 
 
+def local_server() -> str:
+    """The address of the OpenAI-compatible server the local summarizer asks."""
+    return cast("str | None", load().get("local_server")) or LOCAL_SERVER
+
+
+def set_local_server(address: str | None) -> None:
+    save({"local_server": address})
+
+
+def local_model() -> str | None:
+    """The model the local summarizer asks its server for; None until one is named."""
+    return cast("str | None", load().get("local_model"))
+
+
+def set_local_model(model: str | None) -> None:
+    save({"local_model": model})
+
+
 def summary_skill() -> str | None:
     """The path of the skill file Summarize follows; None for the built-in one."""
     return cast("str | None", load().get("summary_skill"))
@@ -182,6 +202,15 @@ def summary_context() -> list[str]:
 
 def set_summary_context(names: list[str]) -> None:
     save({"summary_context": names})
+
+
+def markdown_folder() -> str | None:
+    """The folder each transcribed meeting is written into as a Markdown note; None for none."""
+    return cast("str | None", load().get("markdown_folder"))
+
+
+def set_markdown_folder(path: str | None) -> None:
+    save({"markdown_folder": path})
 
 
 def bad_preset_name(name: str) -> bool:

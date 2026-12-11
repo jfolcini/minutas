@@ -691,6 +691,19 @@ class Desktop:
             raise self.open_from
         return Gio.File.new_for_path(str(self.open_from))
 
+    def select_folder(
+        self,
+        dialog: Gtk.FileDialog,
+        _parent: Gtk.Window,
+        _cancellable: None,
+        done: Callable[[GObject.Object, Gio.AsyncResult, object], None],
+        shown: object,
+    ) -> None:
+        done(dialog, Gio.Task.new(None, None, None), shown)
+
+    def select_folder_finish(self, dialog: Gtk.FileDialog, result: Gio.AsyncResult) -> Gio.File:
+        return self.open_finish(dialog, result)
+
     def save_mix(self, tracks: list[Path], into: Path, saved: player.Ended) -> None:
         self.mixing.append((tuple(str(track) for track in tracks), into, saved))
 
@@ -734,6 +747,8 @@ def desktop_calls(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Desktop:
         (Gtk.FileDialog, "save_finish"),
         (Gtk.FileDialog, "open"),
         (Gtk.FileDialog, "open_finish"),
+        (Gtk.FileDialog, "select_folder"),
+        (Gtk.FileDialog, "select_folder_finish"),
         (Gio.File, "trash"),
     ):
         monkeypatch.setattr(gtk_class, name, handed_to(fake, name))
@@ -2752,7 +2767,11 @@ def test_the_main_menu_opens_the_settings_once(
     assert shown.get_visible_dialog() is dialog
     assert dialog.get_title() == "Settings"
     assert dialog.summarizer.get_selected_item() is not None
-    assert offered(dialog.summarizer) == ["Devin CLI", "Claude Code"]
+    assert offered(dialog.summarizer) == [
+        "Devin CLI",
+        "Claude Code",
+        "Local model (OpenAI-compatible)",
+    ]
     assert dialog.summarizer.get_selected() == 0
     dialog.close()
 
@@ -3189,6 +3208,64 @@ def test_summarize_is_off_while_the_summarizer_chosen_is_missing_and_says_how_to
 
 
 @pytest.mark.usefixtures("agaric_settings")
+def test_a_local_model_is_named_and_its_server_given_in_place_of_a_model_to_choose(
+    history: Callable[[], window.HistoryWindow],
+) -> None:
+    recording([TRANSCRIBED])
+    shown = history()
+    expand(shown)
+    presets = shown.details[FIRST].presets
+    dialog = open_settings(shown)
+    assert (dialog.server.get_visible(), dialog.local_model.get_visible()) == (False, False)
+
+    dialog.summarizer.set_selected(2)
+
+    assert settings.summarizer() == "local"
+    assert (dialog.model.get_visible(), dialog.effort.get_visible()) == (False, False)
+    assert (dialog.server.get_visible(), dialog.local_model.get_visible()) == (True, True)
+    assert dialog.server.get_text() == "http://localhost:11434/v1"
+    assert (presets.get_sensitive(), presets.get_tooltip_text()) == (
+        False,
+        summarizer.LOCAL_MISSING,
+    )
+
+    dialog.local_model.set_text(" qwen3:8b ")
+    dialog.local_model.emit("apply")
+
+    assert settings.local_model() == "qwen3:8b"
+    assert presets.get_sensitive() is True
+
+    dialog.server.set_text("file:///etc")
+    dialog.server.emit("apply")
+    draw(shown)
+
+    assert texts(dialog).count("Not an http or https address: file:///etc") == 1
+    assert settings.local_server() == "http://localhost:11434/v1"
+
+    dialog.server.set_text(" http://gpu-box:8000/v1 ")
+    dialog.server.emit("apply")
+
+    assert (settings.local_server(), dialog.server.get_text()) == (
+        "http://gpu-box:8000/v1",
+        "http://gpu-box:8000/v1",
+    )
+
+    dialog.server.set_text("")
+    dialog.server.emit("apply")
+
+    assert (settings.local_server(), dialog.server.get_text()) == (
+        "http://localhost:11434/v1",
+        "http://localhost:11434/v1",
+    )
+
+    dialog.summarizer.set_selected(0)
+
+    assert dialog.model.get_visible() is True
+    assert (dialog.server.get_visible(), dialog.local_model.get_visible()) == (False, False)
+    dialog.close()
+
+
+@pytest.mark.usefixtures("agaric_settings")
 def test_the_skill_is_the_built_in_one_until_a_file_is_chosen(
     history: Callable[[], window.HistoryWindow], desktop_calls: Desktop, tmp_path: Path
 ) -> None:
@@ -3345,6 +3422,52 @@ def test_a_context_trash_that_fails_says_why_and_deletes_nothing(
     assert "Can't move it to the Trash: Unable to find or create trash directory" in texts(dialog)
     assert context_file("Team").read_text() == "About Team.\n"
     assert (context_rows(dialog), settings.summary_context()) == (["Team"], ["Team"])
+    dialog.close()
+
+
+@pytest.mark.usefixtures("agaric_settings")
+def test_a_markdown_folder_chosen_gets_a_note_for_every_meeting_until_turned_off(
+    history: Callable[[], window.HistoryWindow], desktop_calls: Desktop, tmp_path: Path
+) -> None:
+    transcribed()
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    shown = history()
+    dialog = open_settings(shown)
+    assert dialog.markdown.get_subtitle() == "Off"
+    assert "Turn off" not in buttons(dialog.markdown)
+
+    press(dialog.markdown, "Choose…")
+    assert settings.markdown_folder() is None
+
+    desktop_calls.open_from = vault
+    press(dialog.markdown, "Choose…")
+
+    assert settings.markdown_folder() == str(vault)
+    assert dialog.markdown.get_subtitle() == str(vault)
+    assert [note.name for note in vault.iterdir()] == ["2026-11-18 13-05 Weekly sync.md"]
+
+    press(dialog.markdown, "Turn off")
+
+    assert settings.markdown_folder() is None
+    assert dialog.markdown.get_subtitle() == "Off"
+    assert "Turn off" not in buttons(dialog.markdown)
+    dialog.close()
+
+
+@pytest.mark.usefixtures("agaric_settings")
+def test_a_markdown_folder_that_cant_be_chosen_says_why(
+    history: Callable[[], window.HistoryWindow], desktop_calls: Desktop
+) -> None:
+    shown = history()
+    dialog = open_settings(shown)
+
+    desktop_calls.open_from = NO_HANDLER
+    press(dialog.markdown, "Choose…")
+    draw(shown)
+
+    assert settings.markdown_folder() is None
+    assert texts(dialog).count("No application handles this") == 1
     dialog.close()
 
 
@@ -4001,7 +4124,12 @@ def test_echo_cancellation_is_a_switch_ahead_of_the_other_settings_saved_as_it_i
     dialog = open_settings(shown)
 
     groups = [group for group in descendants(dialog) if isinstance(group, Adw.PreferencesGroup)]
-    assert [group.get_title() for group in groups[:3]] == ["Recording", "Transcripts", "Summary"]
+    assert [group.get_title() for group in groups[:4]] == [
+        "Recording",
+        "Transcripts",
+        "Markdown notes",
+        "Summary",
+    ]
     [switch] = [row for row in descendants(groups[0]) if isinstance(row, Adw.SwitchRow)]
     assert (switch.get_title(), switch.get_subtitle(), switch.get_active()) == (
         "Echo cancellation",
@@ -4240,7 +4368,7 @@ def test_the_recording_group_comes_first_with_the_saved_silence_reminder(
     ]
     switch, minutes = dialog.silence
     adjustment = minutes.get_adjustment()
-    assert titles[:3] == ["Recording", "Transcripts", "Summary"]
+    assert titles[:4] == ["Recording", "Transcripts", "Markdown notes", "Summary"]
     assert (switch.get_title(), minutes.get_title()) == ("Remind after silence", "Minutes")
     assert switch.get_subtitle() == window.SILENCE_NOTE
     assert (switch.get_enable_expansion(), minutes.get_value()) == shown_reminder
