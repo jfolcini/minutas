@@ -509,7 +509,9 @@ def ask_server(prompt: str, log: Path) -> str:
             with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:  # noqa: S310 - as above
                 answered = response.read().decode()
         except urllib.error.HTTPError as error:
-            out.write(f"HTTP {error.code}\n{error.read().decode(errors='replace')}\n")
+            # The error holds the server's open answer: closed here, not left to the collector.
+            with error:
+                out.write(f"HTTP {error.code}\n{error.read().decode(errors='replace')}\n")
             raise SummarizerError(
                 LOCAL_REFUSED.format(address=address, status=error.code)
             ) from None

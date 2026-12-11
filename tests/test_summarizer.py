@@ -1148,12 +1148,9 @@ def test_a_server_that_doesnt_answer_says_to_start_it(server: FakeServer, error:
 def test_a_server_that_refuses_says_its_status_and_details_hold_what_it_said(
     server: FakeServer,
 ) -> None:
+    said = BytesIO(b'{"error": "model \\"qwen3:8b\\" not found, try pulling it first"}')
     server.answer = urllib.error.HTTPError(
-        "http://localhost:11434/v1/chat/completions",
-        404,
-        "Not Found",
-        Message(),
-        BytesIO(b'{"error": "model \\"qwen3:8b\\" not found, try pulling it first"}'),
+        "http://localhost:11434/v1/chat/completions", 404, "Not Found", Message(), said
     )
     recording_id = recording()
 
@@ -1163,6 +1160,8 @@ def test_a_server_that_refuses_says_its_status_and_details_hold_what_it_said(
     assert log_of(recording_id).endswith(
         'HTTP 404\n{"error": "model \\"qwen3:8b\\" not found, try pulling it first"}\n'
     )
+    # Read and closed: an answer left open warns when the collector finds it.
+    assert said.closed is True
 
 
 @pytest.mark.parametrize(
