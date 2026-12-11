@@ -1,5 +1,8 @@
 """Summarizes a recording's transcript into summary.md with the summarizer the Settings choose:
-the Devin CLI, `devin -p`, or Claude Code, `claude -p`.
+the Devin CLI, `devin -p`, Claude Code, `claude -p`, or a model on an OpenAI-compatible server,
+Ollama's say, asked over HTTP.
+
+A model on a server gets the prompt and has no tool to call, so it needs none of what follows.
 
 The transcript is what other people said, so the summarizer gets it as untrusted text: in the
 prompt, in a folder of its own, with every tool it has denied and none of the person's own
@@ -25,6 +28,8 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import urllib.error
+import urllib.request
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -39,6 +44,7 @@ from minutas import settings, store
 ACTION = "summarize"
 DEVIN = "devin"
 CLAUDE = "claude"
+LOCAL = "local"
 TRANSCRIPT = "transcript.md"
 BUILT_IN_PRESETS = {
     "General": (
@@ -202,6 +208,14 @@ MODELS_UNREADABLE = "Devin listed its models in a form Minutas can't read"
 VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 VERSION_TIMEOUT_SECONDS = 10
 TIMED_OUT = "{name} gave no answer in {minutes} minutes: see Details, then Retry"
+LOCAL_MISSING = "Name the local model in Settings, as its server lists it: `ollama list` for Ollama"
+LOCAL_UNREACHABLE = (
+    "No answer from {address}: start the server, Ollama with `ollama serve`, or fix its address "
+    "in Settings, then Retry"
+)
+LOCAL_REFUSED = "{address} answered HTTP {status}: see Details"
+LOCAL_UNREADABLE = "The local model answered in a form Minutas can't read: see Details"
+NOT_HTTP = "Not an http or https address: {address}"
 
 
 class SummarizerError(Exception):
@@ -223,6 +237,7 @@ class Tool:
 TOOLS = (
     Tool(DEVIN, "Devin CLI", "Devin", DEVIN_MISSING),
     Tool(CLAUDE, "Claude Code", "Claude", CLAUDE_MISSING),
+    Tool(LOCAL, "Local model (OpenAI-compatible)", "The local model", LOCAL_MISSING),
 )
 
 
@@ -270,6 +285,9 @@ def problem() -> str:
     tool = chosen()
     if tool.command == CLAUDE:
         return claude_problem()
+    if tool.command == LOCAL:
+        # The server isn't asked: one that is down says so when Summarize runs.
+        return "" if settings.local_model() is not None else LOCAL_MISSING
     return "" if shutil.which(tool.command) is not None else tool.missing
 
 
@@ -447,10 +465,67 @@ def claude_command() -> list[str]:
     return command
 
 
-def ask(prompt: str, log: Path) -> tuple[str | None, str]:
-    """The name the summarizer's answer proposes, and its summary; the log gets everything it
-    said."""
-    tool = chosen()
+@with_config(ConfigDict(strict=True))
+class ChatMessage(TypedDict):
+    content: str
+
+
+@with_config(ConfigDict(strict=True))
+class ChatChoice(TypedDict):
+    message: ChatMessage
+
+
+@with_config(ConfigDict(strict=True))
+class ChatAnswer(TypedDict):
+    """What an OpenAI-compatible server's chat completion says, as much of it as is read."""
+
+    choices: list[ChatChoice]
+
+
+CHAT_ANSWER = TypeAdapter(ChatAnswer)
+
+
+def http_address(address: str) -> bool:
+    """Whether the address is one urllib asks over HTTP: never a file or another scheme."""
+    return address.startswith(("http://", "https://"))
+
+
+def ask_server(prompt: str, log: Path) -> str:
+    """What the model the Settings name answers on its OpenAI-compatible server; the log gets
+    what was asked of where, and all it answered."""
+    address, model = settings.local_server().rstrip("/"), settings.local_model()
+    if model is None:
+        raise SummarizerError(LOCAL_MISSING)
+    if not http_address(address):
+        raise SummarizerError(NOT_HTTP.format(address=address))
+    url = f"{address}/chat/completions"
+    asked = {"model": model, "messages": [{"role": "user", "content": prompt}], "stream": False}
+    request = urllib.request.Request(  # noqa: S310 - http_address allows only http and https
+        url, data=json.dumps(asked).encode(), headers={"Content-Type": "application/json"}
+    )
+    with log.open("w") as out:
+        out.write(f"POST {url} for {model}\n")
+        try:
+            with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:  # noqa: S310 - as above
+                answered = response.read().decode()
+        except urllib.error.HTTPError as error:
+            out.write(f"HTTP {error.code}\n{error.read().decode(errors='replace')}\n")
+            raise SummarizerError(
+                LOCAL_REFUSED.format(address=address, status=error.code)
+            ) from None
+        except (OSError, TimeoutError) as error:
+            # URLError is an OSError: a refused connection, a name that doesn't resolve.
+            out.write(f"{error}\n")
+            raise SummarizerError(LOCAL_UNREACHABLE.format(address=address)) from None
+        out.write(f"{answered}\n")
+    try:
+        return CHAT_ANSWER.validate_json(answered)["choices"][0]["message"]["content"]
+    except (ValueError, IndexError):
+        raise SummarizerError(LOCAL_UNREADABLE) from None
+
+
+def run_command(tool: Tool, prompt: str, log: Path) -> str:
+    """What the summarizer's command prints for the prompt; the log gets everything it said."""
     if tool.command == CLAUDE and (reason := claude_problem()):
         raise SummarizerError(reason)
     with tempfile.TemporaryDirectory(prefix="minutas-summarize-") as work:
@@ -487,7 +562,15 @@ def ask(prompt: str, log: Path) -> tuple[str | None, str]:
         # Not its last line, which can be Devin's "Logged in as …": Details holds all it said.
         reason = f"{tool.command} exited with status {result.returncode}: see Details"
         raise SummarizerError(reason)
-    title, summary = split_title(result.stdout)
+    return result.stdout
+
+
+def ask(prompt: str, log: Path) -> tuple[str | None, str]:
+    """The name the summarizer's answer proposes, and its summary; the log gets everything it
+    said."""
+    tool = chosen()
+    answer = ask_server(prompt, log) if tool.command == LOCAL else run_command(tool, prompt, log)
+    title, summary = split_title(answer)
     if not summary:
         raise SummarizerError(EMPTY.format(name=tool.name))
     return title, summary

@@ -2767,7 +2767,11 @@ def test_the_main_menu_opens_the_settings_once(
     assert shown.get_visible_dialog() is dialog
     assert dialog.get_title() == "Settings"
     assert dialog.summarizer.get_selected_item() is not None
-    assert offered(dialog.summarizer) == ["Devin CLI", "Claude Code"]
+    assert offered(dialog.summarizer) == [
+        "Devin CLI",
+        "Claude Code",
+        "Local model (OpenAI-compatible)",
+    ]
     assert dialog.summarizer.get_selected() == 0
     dialog.close()
 
@@ -3200,6 +3204,64 @@ def test_summarize_is_off_while_the_summarizer_chosen_is_missing_and_says_how_to
         summarizer.DEVIN_MISSING,
         False,
     )
+    dialog.close()
+
+
+@pytest.mark.usefixtures("agaric_settings")
+def test_a_local_model_is_named_and_its_server_given_in_place_of_a_model_to_choose(
+    history: Callable[[], window.HistoryWindow],
+) -> None:
+    recording([TRANSCRIBED])
+    shown = history()
+    expand(shown)
+    presets = shown.details[FIRST].presets
+    dialog = open_settings(shown)
+    assert (dialog.server.get_visible(), dialog.local_model.get_visible()) == (False, False)
+
+    dialog.summarizer.set_selected(2)
+
+    assert settings.summarizer() == "local"
+    assert (dialog.model.get_visible(), dialog.effort.get_visible()) == (False, False)
+    assert (dialog.server.get_visible(), dialog.local_model.get_visible()) == (True, True)
+    assert dialog.server.get_text() == "http://localhost:11434/v1"
+    assert (presets.get_sensitive(), presets.get_tooltip_text()) == (
+        False,
+        summarizer.LOCAL_MISSING,
+    )
+
+    dialog.local_model.set_text(" qwen3:8b ")
+    dialog.local_model.emit("apply")
+
+    assert settings.local_model() == "qwen3:8b"
+    assert presets.get_sensitive() is True
+
+    dialog.server.set_text("file:///etc")
+    dialog.server.emit("apply")
+    draw(shown)
+
+    assert texts(dialog).count("Not an http or https address: file:///etc") == 1
+    assert settings.local_server() == "http://localhost:11434/v1"
+
+    dialog.server.set_text(" http://gpu-box:8000/v1 ")
+    dialog.server.emit("apply")
+
+    assert (settings.local_server(), dialog.server.get_text()) == (
+        "http://gpu-box:8000/v1",
+        "http://gpu-box:8000/v1",
+    )
+
+    dialog.server.set_text("")
+    dialog.server.emit("apply")
+
+    assert (settings.local_server(), dialog.server.get_text()) == (
+        "http://localhost:11434/v1",
+        "http://localhost:11434/v1",
+    )
+
+    dialog.summarizer.set_selected(0)
+
+    assert dialog.model.get_visible() is True
+    assert (dialog.server.get_visible(), dialog.local_model.get_visible()) == (False, False)
     dialog.close()
 
 
@@ -4062,7 +4124,12 @@ def test_echo_cancellation_is_a_switch_ahead_of_the_other_settings_saved_as_it_i
     dialog = open_settings(shown)
 
     groups = [group for group in descendants(dialog) if isinstance(group, Adw.PreferencesGroup)]
-    assert [group.get_title() for group in groups[:3]] == ["Recording", "Transcripts", "Summary"]
+    assert [group.get_title() for group in groups[:4]] == [
+        "Recording",
+        "Transcripts",
+        "Markdown notes",
+        "Summary",
+    ]
     [switch] = [row for row in descendants(groups[0]) if isinstance(row, Adw.SwitchRow)]
     assert (switch.get_title(), switch.get_subtitle(), switch.get_active()) == (
         "Echo cancellation",
@@ -4301,7 +4368,7 @@ def test_the_recording_group_comes_first_with_the_saved_silence_reminder(
     ]
     switch, minutes = dialog.silence
     adjustment = minutes.get_adjustment()
-    assert titles[:3] == ["Recording", "Transcripts", "Summary"]
+    assert titles[:4] == ["Recording", "Transcripts", "Markdown notes", "Summary"]
     assert (switch.get_title(), minutes.get_title()) == ("Remind after silence", "Minutes")
     assert switch.get_subtitle() == window.SILENCE_NOTE
     assert (switch.get_enable_expansion(), minutes.get_value()) == shown_reminder

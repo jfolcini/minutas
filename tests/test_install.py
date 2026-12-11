@@ -586,7 +586,8 @@ def test_no_summarizer_says_how_to_install_either(sandbox: Sandbox) -> None:
         "Summarizer: not installed; Summarize needs the Devin CLI or Claude Code. Install the "
         "Devin CLI with `curl -fsSL https://cli.devin.ai/install.sh | bash`, then log in with "
         "`devin auth login`; or Claude Code with `curl -fsSL https://claude.ai/install.sh | bash`, "
-        "then log in with `claude auth login`\n"
+        "then log in with `claude auth login`; or summarize with a local model, Ollama's say, "
+        "named in the Settings\n"
     )
 
 

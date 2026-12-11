@@ -21,7 +21,7 @@ Minutas records your work meetings on GNOME, transcribes them with who said what
 - **Records from the top bar.** Record, Pause, Finish and Discard in a GNOME top-bar menu, with a timer while it records, a reminder to tell the others you are recording, and another, with Finish, when nothing has been heard for a while. Stopped by mistake? Continue recording, under the recording in the menu, records into it again, and it stays one recording. Your microphone and the computer's audio are kept as two tracks, so "me" versus "them" needs no guessing. Recording carries on through the lock screen, and if anything stops it early, what was captured is kept.
 - **Transcribes on its own, on your computer.** When you press Finish, [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) writes the transcript and [pyannote](https://huggingface.co/pyannote/speaker-diarization-community-1) tells the people on the call apart, while the window shows how far it has got. It is built for Spanish and English, often in the same meeting, and runs on the CPU at idle priority, so a call you record meanwhile keeps the machine.
 - **Knows the meeting.** The event in your GNOME calendar names the recording and offers its attendees as names for the speakers. Your own lines go under the name you give in the Settings.
-- **Summarizes on demand.** Summarize asks the [Devin CLI](https://docs.devin.ai/cli/reference/commands) or [Claude Code](https://code.claude.com/docs/en/cli-reference), whichever you choose, for a summary in English: General, Standup, 1:1, Stakeholder call, or a prompt you type and can save. The summary is short minutes, about a two-minute read: where things stand, the decisions and why, the actions with their owners, and what still needs confirming.
+- **Summarizes on demand.** Summarize asks the [Devin CLI](https://docs.devin.ai/cli/reference/commands) [Claude Code](https://code.claude.com/docs/en/cli-reference) or a model on your own computer through [Ollama](https://ollama.com) or any other OpenAI-compatible server, whichever you choose, for a summary in English: General, Standup, 1:1, Stakeholder call, or a prompt you type and can save. The summary is short minutes, about a two-minute read: where things stand, the decisions and why, the actions with their owners, and what still needs confirming.
 - **Publishes with one button each.** Publish to Agaric files a meeting page with the audio, transcript and summary. Publish to GitLab and Publish to GitHub comment on an issue, or open one, with the summary and a link to the transcript. The Settings choose whether the audio and the transcript go with the summary, for each, and turn GitLab or GitHub off when you don't use it. Every run is kept with its result and a button that opens what it made.
 - **Says what went wrong and how to fix it.** A failed run shows the reason and the fix, with Retry and Details; a warning mark in the top-bar menu and a notification point you to it. Nothing retries on its own.
 - **Keeps a Markdown copy, if you want one.** Choose a folder in the Settings, your Obsidian or Logseq vault say, and every meeting is a note there, with its summary and transcript, kept up to date as you name speakers or summarize.
@@ -44,7 +44,7 @@ Read speech flatters every model. In an hour-long meeting that switched between 
 - Ubuntu 24.04 or later, with GNOME on Wayland, the default session. Other distributions, macOS and Windows are not supported yet.
 - An x86_64 or ARM64 computer. No graphics card is needed: everything runs on the CPU.
 - A free [Hugging Face](https://huggingface.co/join) account, for the speaker model (see [Before you start](#before-you-start)).
-- For each optional part, its own tool: Agaric, `glab`, `gh`, and the Devin CLI or Claude Code. [What install.sh does](#what-installsh-does) lists them, with the versions; install.sh tells you which are missing and how to get them.
+- For each optional part, its own tool: Agaric, `glab`, `gh`, and the Devin CLI, Claude Code or a local model. [What install.sh does](#what-installsh-does) lists them, with the versions; install.sh tells you which are missing and how to get them.
 
 ## Install
 
@@ -90,7 +90,7 @@ Then it checks for the optional tools, installs none of them, and says what each
 | Agaric's `agaric-mcp` bridge | Publish to Agaric | Agaric 1.0 or newer has been started once |
 | `glab` | Publish to GitLab | 1.91 or newer is on the PATH. Use GitLab's own `.deb` from [its releases](https://gitlab.com/gitlab-org/cli/-/releases): the snap can't read the recordings, which live in a hidden folder |
 | `gh` | Publish to GitHub | 2.45 or newer is on the PATH: `sudo apt install gh` |
-| The Devin CLI or Claude Code | Summarize | Either is on the PATH, Claude Code at 2.1.166 or newer (`claude update` updates an older one); install.sh prints the install and login commands for both |
+| The Devin CLI or Claude Code | Summarize | Either is on the PATH, Claude Code at 2.1.166 or newer (`claude update` updates an older one); install.sh prints the install and login commands for both. A local model needs neither: see the Settings' Summary |
 
 ## First steps
 
@@ -116,7 +116,7 @@ Open them from the window's main menu or the top-bar menu. Every change is saved
 
 - **Recording:** Echo cancellation, on unless you turn it off: the microphone is recorded with the computer's sound taken out, so the people on a call on speakers aren't transcribed twice. It applies from the next recording. Remind after silence: how many minutes of silence, five unless changed, before the top bar reminds you that it is still recording, or never.
 - **Markdown notes:** the folder each meeting is written into as a note, off until you choose one. Minutas writes a note again whenever its meeting changes, so edit a copy.
-- **Summary:** the summarizer, the Devin CLI or Claude Code, with its model and effort, and the skill file the summary follows, a built-in meeting-notes one unless you choose another. Log in to the summarizer once in a terminal: `devin auth login` or `claude auth login`.
+- **Summary:** the summarizer, the Devin CLI or Claude Code with its model and effort, or a local model with its server's address, Ollama's unless you give another, and the model's name as the server lists it (`ollama list`); and the skill file the summary follows, a built-in meeting-notes one unless you choose another. Log in to the Devin CLI or Claude Code once in a terminal: `devin auth login` or `claude auth login`. For Ollama, `ollama pull` a model first; one with a long context window fits a long meeting.
 - **Agaric:** paste the config Agaric shows when you add an agent in its Settings → Agent access, with read-write access to the Work space. The token goes to the GNOME keyring and is never shown back.
 - **GitLab:** the default link Publish to GitLab starts from, and whether `glab` is logged in to its server. Log in with `glab auth login`, or paste a personal access token with the api scope here; it is handed to `glab`, which keeps it in the keyring.
 - **GitHub:** the default link Publish to GitHub starts from. Log in once with `gh auth login`.
@@ -141,7 +141,7 @@ Recording, transcription and speaker detection run on your computer. Content lea
 
 | You press | What leaves, and where to |
 | --- | --- |
-| Summarize | The transcript, inside the prompt, to the summarizer you chose, which sends it to its own service under your account. It runs isolated: it can't read your files, run commands or browse |
+| Summarize | The transcript, inside the prompt, to the summarizer you chose. The Devin CLI and Claude Code send it to their own service under your account, isolated: they can't read your files, run commands or browse. A local model sends it to the server whose address you gave, which stays on your computer when that is Ollama's default |
 | Publish to Agaric | The page, audio, transcript and summary, to Agaric on the same computer |
 | Publish to GitLab | The summary, transcript and audio, to the GitLab server of the link you give |
 | Publish to GitHub | The summary, and the transcript in a secret gist, which anyone with its link can read; no audio |

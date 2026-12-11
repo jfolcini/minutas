@@ -327,6 +327,16 @@ class SettingsDialog(Adw.PreferencesDialog):
         self.model_handler = self.model.connect("notify::selected", window.model_chosen)
         self.effort = Adw.ComboRow(title="Effort", visible=False)
         self.effort_handler = self.effort.connect("notify::selected", window.effort_chosen)
+        # A local model's server and name, typed: no command lists them.
+        self.server = Adw.EntryRow(
+            title="Server", text=settings.local_server(), show_apply_button=True, visible=False
+        )
+        self.server.connect("apply", window.server_applied)
+        self.local_model = Adw.EntryRow(
+            title="Model name", text=settings.local_model() or "", show_apply_button=True
+        )
+        self.local_model.set_visible(False)
+        self.local_model.connect("apply", window.local_model_applied)
         # A path is shown as written: its "&" is no markup.
         self.skill = Adw.ActionRow(title="Skill", subtitle_selectable=True, use_markup=False)
         self.skill.add_suffix(button("Open", window.open_skill))
@@ -335,7 +345,14 @@ class SettingsDialog(Adw.PreferencesDialog):
         self.skill.add_suffix(self.built_in)
         self.show_skill()
         summary = Adw.PreferencesGroup(title="Summary")
-        for row in (self.summarizer, self.model, self.effort, self.skill):
+        for row in (
+            self.summarizer,
+            self.model,
+            self.effort,
+            self.server,
+            self.local_model,
+            self.skill,
+        ):
             summary.add(row)
 
         self.agaric = Adw.PreferencesGroup(title="Agaric", description=ASKING_AGARIC)
@@ -535,6 +552,15 @@ class SettingsDialog(Adw.PreferencesDialog):
         chosen = settings.summary_skill()
         self.skill.set_subtitle(BUILT_IN_SKILL if chosen is None else chosen)
         self.built_in.set_visible(chosen is not None)
+
+    def offer_local(self, *, local: bool) -> None:
+        """The server and the model's name for a local model, in place of the model and effort
+        the other summarizers choose from."""
+        self.model.set_visible(not local)
+        if local:
+            self.effort.set_visible(False)
+        self.server.set_visible(local)
+        self.local_model.set_visible(local)
 
     def models_unknown(self, problem: str) -> None:
         """No model to choose, and why: Devin has yet to list its own, or can't."""
@@ -1393,7 +1419,12 @@ class HistoryWindow(Adw.ApplicationWindow):
             self.ask_glab(None, dialog)
 
     def offer_models(self, dialog: SettingsDialog) -> None:
-        """Offers the chosen summarizer's models: Claude Code's own, or those Devin lists."""
+        """Offers the chosen summarizer's models: Claude Code's own, those Devin lists, or a
+        local model's name to type."""
+        local = summarizer.chosen().command == summarizer.LOCAL
+        dialog.offer_local(local=local)
+        if local:
+            return
         if summarizer.chosen().command == summarizer.CLAUDE:
             dialog.offer_claude()
             return
@@ -1446,6 +1477,21 @@ class HistoryWindow(Adw.ApplicationWindow):
             settings.set_claude_effort(summarizer.CLAUDE_EFFORTS[row.get_selected()][1])
             return
         settings.set_summary_model(settings_of(row).chosen_model())
+
+    def server_applied(self, entry: Adw.EntryRow) -> None:
+        address = entry.get_text().strip()
+        if address and not summarizer.http_address(address):
+            said = summarizer.NOT_HTTP.format(address=address)
+            settings_of(entry).add_toast(Adw.Toast(title=said, use_markup=False))
+            return
+        # Emptied, it goes back to Ollama's.
+        settings.set_local_server(address or None)
+        entry.set_text(settings.local_server())
+
+    def local_model_applied(self, entry: Adw.EntryRow) -> None:
+        settings.set_local_model(entry.get_text().strip() or None)
+        # Summarize is off while no model is named.
+        self.refresh()
 
     def choose_skill(self, chooser: Gtk.Button) -> None:
         markdown = Gtk.FileFilter(name="Markdown", patterns=["*.md"], mime_types=["text/markdown"])
