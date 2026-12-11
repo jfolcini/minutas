@@ -26,6 +26,18 @@ Minutas records your work meetings on GNOME, transcribes them with who said what
 - **Says what went wrong and how to fix it.** A failed run shows the reason and the fix, with Retry and Details; a warning mark in the top-bar menu and a notification point you to it. Nothing retries on its own.
 - **Keeps the disk in check.** By default audio is kept for 30 days, and the oldest goes sooner if all of it passes 5 GB. It is only ever deleted once it has been transcribed, and both limits can be changed or turned off. Transcripts, summaries and what you published stay.
 
+## How accurate it is
+
+Measured in December 2026 on a laptop's CPU (AMD Ryzen 7 250), with the same speech turns for every model, so only the transcriber changes ([#125](https://github.com/jfolcini/minutas/issues/125#issuecomment-7544371142)):
+
+| Argentine Spanish, [OpenSLR 61](https://www.openslr.org/61/), 300 utterances from 42 speakers | Word error rate | Time per minute of audio |
+| --- | --- | --- |
+| Parakeet TDT 0.6B v3, which Minutas used before | 4.86% | 9 s |
+| Cohere Transcribe 2, which Minutas uses | 3.52% | 13 s |
+| Cohere Transcribe 2 Nano | 3.84% | 5 s |
+
+Read speech flatters every model. In an hour-long meeting that switched between Spanish and English, Parakeet wrote a fifth of the Spanish as English ("Para mí, los temas que salieron son fundamentalmente tres" became "For me, the things that are fundamentally three"); Cohere Transcribe 2 never did, and wrote the jargon right ("Kubernetes", where Parakeet wrote "Cuarnetes").
+
 ## Requirements
 
 - Ubuntu 24.04 or later, with GNOME on Wayland, the default session. Other distributions, macOS and Windows are not supported yet.
