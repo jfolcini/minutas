@@ -184,6 +184,15 @@ def set_summary_context(names: list[str]) -> None:
     save({"summary_context": names})
 
 
+def markdown_folder() -> str | None:
+    """The folder each transcribed meeting is written into as a Markdown note; None for none."""
+    return cast("str | None", load().get("markdown_folder"))
+
+
+def set_markdown_folder(path: str | None) -> None:
+    save({"markdown_folder": path})
+
+
 def bad_preset_name(name: str) -> bool:
     """Whether the name can't be a context preset's, which names its file."""
     # A slash would put the file in another folder, and a dot first hide it in this one.

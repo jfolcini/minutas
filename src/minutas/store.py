@@ -6,6 +6,7 @@ changes: whatever reads it, publishing included, reads the current names.
 """
 
 import fcntl
+import json
 import os
 import sys
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
@@ -74,6 +75,8 @@ class Recording(TypedDict):
     # There when echo cancellation was on as it started: whether its mic track is PipeWire's
     # echo-cancelled mic, or the plain one because that did not start.
     echo_cancelled: NotRequired[bool]
+    # The file name of its note in the Markdown folder, which a new name replaces.
+    note: NotRequired[str]
 
 
 @with_config(STORED)
@@ -387,13 +390,85 @@ def fail_left_running(recording_id: str, action: str, error: str) -> None:
     write_status()
 
 
+def note_name(recording: Recording) -> str:
+    """The file name of the recording's note: when it started, then its name, which a slash
+    would turn into a folder."""
+    started = datetime.fromisoformat(recording["started_at"])
+    return f"{started:%Y-%m-%d %H-%M} {recording['name']}.md".replace("/", "-")
+
+
+def note(recording: Recording, summary: str | None, transcript: str) -> str:
+    """The recording as one Markdown note: its properties, then its summary, then its transcript.
+
+    Each property's value is written as JSON, which YAML reads as it is.
+    """
+    properties = {
+        "title": recording["name"],
+        "date": recording["started_at"][:10],
+        "attendees": recording.get("attendees", []),
+        "tags": ["meeting"],
+    }
+    front = [f"{key}: {json.dumps(value, ensure_ascii=False)}" for key, value in properties.items()]
+    parts = [f"# {recording['name']}"]
+    if summary is not None:
+        parts += ["## Summary", summary.strip()]
+    parts += ["## Transcript", transcript.strip()]
+    return "---\n{}\n---\n\n{}\n".format("\n".join(front), "\n\n".join(parts))
+
+
+def mirror(recording: Recording) -> None:
+    """Writes the recording's note into the Markdown folder the Settings choose, in place of the
+    one it wrote there before, and keeps its file name in the recording; inside the lock.
+
+    Nothing until there is a transcript. A folder that can't be written to, unmounted say, gets
+    the note at the recording's next change.
+    """
+    folder, transcript = settings.markdown_folder(), recording_dir(recording["id"]) / TRANSCRIPT
+    if folder is None or not transcript.is_file():
+        return
+    summary = recording_dir(recording["id"]) / SUMMARY
+    name = note_name(recording)
+    text = note(
+        recording,
+        summary.read_text(encoding="utf-8") if summary.is_file() else None,
+        transcript.read_text(encoding="utf-8"),
+    )
+    try:
+        write_text(Path(folder) / name, text)
+        previous = recording.get("note")
+        if previous is not None and previous != name:
+            (Path(folder) / previous).unlink(missing_ok=True)
+    except OSError:
+        return
+    recording["note"] = name
+
+
+def save_recording(recording: Recording) -> None:
+    """Writes recording.json, and the recording's note as it is now; inside the lock."""
+    mirror(recording)
+    write_json(recording_dir(recording["id"]) / "recording.json", recording)
+
+
+def mirror_recording(recording_id: str) -> None:
+    with lock():
+        save_recording(load_recording(recording_id))
+
+
+def mirror_all() -> None:
+    """Writes every transcribed recording's note, into the Markdown folder just chosen."""
+    transcribed = sorted(
+        transcript.parent.name for transcript in recordings_dir().glob(f"*/{TRANSCRIPT}")
+    )
+    readable(transcribed, mirror_recording)
+
+
 def set_typed_name(recording_id: str, name: str) -> None:
     """A typed name is kept for good: nothing automatic replaces it."""
     with lock():
         recording = load_recording(recording_id)
         recording["name"] = name
         recording["name_source"] = "typed"
-        write_json(recording_dir(recording_id) / "recording.json", recording)
+        save_recording(recording)
 
 
 def chosen_name(recording: Recording, name: str, source: str) -> tuple[str, str]:
@@ -409,7 +484,7 @@ def set_calendar_event(recording_id: str, name: str, attendees: list[str]) -> No
         recording = load_recording(recording_id)
         recording["name"], recording["name_source"] = chosen_name(recording, name, "calendar")
         recording["attendees"] = attendees
-        write_json(recording_dir(recording_id) / "recording.json", recording)
+        save_recording(recording)
 
 
 def format_timestamp(seconds: float) -> str:
@@ -435,10 +510,9 @@ def load_segments(recording_id: str) -> list[Segment]:
 def save_speakers(recording: Recording, segments: list[Segment], speakers: dict[str, str]) -> None:
     """Keeps the speakers' names and writes the transcript under them; inside the lock."""
     recording["speakers"] = speakers
-    folder = recording_dir(recording["id"])
-    write_json(folder / "recording.json", recording)
     names = {ME: settings.my_name() or ME, **speakers}
-    write_text(folder / TRANSCRIPT, format_transcript(segments, names))
+    write_text(recording_dir(recording["id"]) / TRANSCRIPT, format_transcript(segments, names))
+    save_recording(recording)
 
 
 def write_transcript(recording_id: str) -> None:
@@ -476,7 +550,7 @@ def set_summary_name(recording_id: str, name: str) -> None:
     with lock():
         recording = load_recording(recording_id)
         recording["name"], recording["name_source"] = chosen_name(recording, name, "summary")
-        write_json(recording_dir(recording_id) / "recording.json", recording)
+        save_recording(recording)
 
 
 def delete_tracks(recording_id: str) -> None:

@@ -24,6 +24,7 @@ Minutas records your work meetings on GNOME, transcribes them with who said what
 - **Summarizes on demand.** Summarize asks the [Devin CLI](https://docs.devin.ai/cli/reference/commands) or [Claude Code](https://code.claude.com/docs/en/cli-reference), whichever you choose, for a summary in English: General, Standup, 1:1, Stakeholder call, or a prompt you type and can save. The summary is short minutes, about a two-minute read: where things stand, the decisions and why, the actions with their owners, and what still needs confirming.
 - **Publishes with one button each.** Publish to Agaric files a meeting page with the audio, transcript and summary. Publish to GitLab and Publish to GitHub comment on an issue, or open one, with the summary and a link to the transcript. The Settings choose whether the audio and the transcript go with the summary, for each, and turn GitLab or GitHub off when you don't use it. Every run is kept with its result and a button that opens what it made.
 - **Says what went wrong and how to fix it.** A failed run shows the reason and the fix, with Retry and Details; a warning mark in the top-bar menu and a notification point you to it. Nothing retries on its own.
+- **Keeps a Markdown copy, if you want one.** Choose a folder in the Settings, your Obsidian or Logseq vault say, and every meeting is a note there, with its summary and transcript, kept up to date as you name speakers or summarize.
 - **Keeps the disk in check.** By default audio is kept for 30 days, and the oldest goes sooner if all of it passes 5 GB. It is only ever deleted once it has been transcribed, and both limits can be changed or turned off. Transcripts, summaries and what you published stay.
 
 ## How accurate it is
@@ -114,6 +115,7 @@ Open them from the window's main menu or the top-bar menu. Every change is saved
 </p>
 
 - **Recording:** Echo cancellation, on unless you turn it off: the microphone is recorded with the computer's sound taken out, so the people on a call on speakers aren't transcribed twice. It applies from the next recording. Remind after silence: how many minutes of silence, five unless changed, before the top bar reminds you that it is still recording, or never.
+- **Markdown notes:** the folder each meeting is written into as a note, off until you choose one. Minutas writes a note again whenever its meeting changes, so edit a copy.
 - **Summary:** the summarizer, the Devin CLI or Claude Code, with its model and effort, and the skill file the summary follows, a built-in meeting-notes one unless you choose another. Log in to the summarizer once in a terminal: `devin auth login` or `claude auth login`.
 - **Agaric:** paste the config Agaric shows when you add an agent in its Settings → Agent access, with read-write access to the Work space. The token goes to the GNOME keyring and is never shown back.
 - **GitLab:** the default link Publish to GitLab starts from, and whether `glab` is logged in to its server. Log in with `glab auth login`, or paste a personal access token with the api scope here; it is handed to `glab`, which keeps it in the keyring.

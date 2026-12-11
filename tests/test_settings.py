@@ -387,3 +387,11 @@ def test_a_hand_edited_publish_switch_that_is_no_switch_is_on(value: object) -> 
 
     assert settings.publishes("publish_github") is True
     assert settings.sends("publish_github", settings.TRANSCRIPT) is True
+
+
+def test_the_markdown_folder_is_none_until_one_is_chosen() -> None:
+    assert settings.markdown_folder() is None
+
+    settings.set_markdown_folder("/home/me/vault")
+
+    assert settings.markdown_folder() == "/home/me/vault"

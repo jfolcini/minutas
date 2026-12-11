@@ -992,3 +992,25 @@ def test_find_gives_the_place_of_a_models_family_and_effort(
     model: str, where: tuple[int, int] | None
 ) -> None:
     assert summarizer.find(FOUND, model) == where
+
+
+@pytest.mark.parametrize(
+    ("stdout", "note"),
+    [
+        ("Title: Release plan\n\nShip on Friday.\n", "2026-11-18 13-05 Release plan.md"),
+        ("Ship on Friday.\n", "2026-11-18 13-05 Meeting.md"),
+    ],
+)
+def test_the_summary_goes_into_the_meetings_note_with_or_without_a_title(
+    devin: FakeDevin, tmp_path: Path, stdout: str, note: str
+) -> None:
+    recording_id = recording()
+    folder = tmp_path / "vault"
+    folder.mkdir()
+    settings.set_markdown_folder(str(folder))
+    devin.answer = Answer(stdout=stdout)
+
+    assert summarizer.summarize(recording_id, SUMMARIZED, PROMPT) is True
+
+    assert [file.name for file in folder.iterdir()] == [note]
+    assert "## Summary\n\nShip on Friday.\n\n## Transcript" in (folder / note).read_text()

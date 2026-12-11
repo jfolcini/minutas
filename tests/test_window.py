@@ -691,6 +691,19 @@ class Desktop:
             raise self.open_from
         return Gio.File.new_for_path(str(self.open_from))
 
+    def select_folder(
+        self,
+        dialog: Gtk.FileDialog,
+        _parent: Gtk.Window,
+        _cancellable: None,
+        done: Callable[[GObject.Object, Gio.AsyncResult, object], None],
+        shown: object,
+    ) -> None:
+        done(dialog, Gio.Task.new(None, None, None), shown)
+
+    def select_folder_finish(self, dialog: Gtk.FileDialog, result: Gio.AsyncResult) -> Gio.File:
+        return self.open_finish(dialog, result)
+
     def save_mix(self, tracks: list[Path], into: Path, saved: player.Ended) -> None:
         self.mixing.append((tuple(str(track) for track in tracks), into, saved))
 
@@ -734,6 +747,8 @@ def desktop_calls(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Desktop:
         (Gtk.FileDialog, "save_finish"),
         (Gtk.FileDialog, "open"),
         (Gtk.FileDialog, "open_finish"),
+        (Gtk.FileDialog, "select_folder"),
+        (Gtk.FileDialog, "select_folder_finish"),
         (Gio.File, "trash"),
     ):
         monkeypatch.setattr(gtk_class, name, handed_to(fake, name))
@@ -3345,6 +3360,52 @@ def test_a_context_trash_that_fails_says_why_and_deletes_nothing(
     assert "Can't move it to the Trash: Unable to find or create trash directory" in texts(dialog)
     assert context_file("Team").read_text() == "About Team.\n"
     assert (context_rows(dialog), settings.summary_context()) == (["Team"], ["Team"])
+    dialog.close()
+
+
+@pytest.mark.usefixtures("agaric_settings")
+def test_a_markdown_folder_chosen_gets_a_note_for_every_meeting_until_turned_off(
+    history: Callable[[], window.HistoryWindow], desktop_calls: Desktop, tmp_path: Path
+) -> None:
+    transcribed()
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    shown = history()
+    dialog = open_settings(shown)
+    assert dialog.markdown.get_subtitle() == "Off"
+    assert "Turn off" not in buttons(dialog.markdown)
+
+    press(dialog.markdown, "Choose…")
+    assert settings.markdown_folder() is None
+
+    desktop_calls.open_from = vault
+    press(dialog.markdown, "Choose…")
+
+    assert settings.markdown_folder() == str(vault)
+    assert dialog.markdown.get_subtitle() == str(vault)
+    assert [note.name for note in vault.iterdir()] == ["2026-11-18 13-05 Weekly sync.md"]
+
+    press(dialog.markdown, "Turn off")
+
+    assert settings.markdown_folder() is None
+    assert dialog.markdown.get_subtitle() == "Off"
+    assert "Turn off" not in buttons(dialog.markdown)
+    dialog.close()
+
+
+@pytest.mark.usefixtures("agaric_settings")
+def test_a_markdown_folder_that_cant_be_chosen_says_why(
+    history: Callable[[], window.HistoryWindow], desktop_calls: Desktop
+) -> None:
+    shown = history()
+    dialog = open_settings(shown)
+
+    desktop_calls.open_from = NO_HANDLER
+    press(dialog.markdown, "Choose…")
+    draw(shown)
+
+    assert settings.markdown_folder() is None
+    assert texts(dialog).count("No application handles this") == 1
     dialog.close()
 
 

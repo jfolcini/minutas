@@ -534,8 +534,11 @@ def summarize(
         run["error"] = str(error)
     else:
         (folder / store.SUMMARY).write_text(f"{summary}\n", encoding="utf-8")
+        # Either writes the recording's note with the summary in it.
         if title is not None:
             store.set_summary_name(recording_id, title)
+        else:
+            store.mirror_recording(recording_id)
         run.update(status="succeeded", output=store.SUMMARY)
     finally:
         signal.signal(signal.SIGTERM, on_term)
