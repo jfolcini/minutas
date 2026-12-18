@@ -3,6 +3,7 @@
 No GTK and no files here: the window draws what these functions return.
 """
 
+import math
 import re
 import unicodedata
 from collections.abc import Collection, Iterable, Mapping, Sequence
@@ -27,6 +28,9 @@ COMMAND_TITLES = {
 TRACK_TITLES = dict(zip(store.TRACKS, ("Microphone", "Call"), strict=True))
 # The track the call's speakers are heard on.
 CALL = store.TRACKS[1]
+# How alike two voices must be, as the cosine of the angle between pyannote's embeddings of them,
+# for one's name to be offered first for the other. A first guess, to be tuned on real meetings.
+SAME_VOICE = 0.5
 # Long enough to know a voice by, short enough to hear every speaker's in turn.
 SAMPLE_SECONDS = 10.0
 # The row that plays the tracks that hold audio mixed, as Publish to Agaric mixes them.
@@ -214,6 +218,30 @@ def sample(segments: Iterable[store.Segment], speaker: str) -> tuple[float, floa
         key=lambda segment: segment["end"] - segment["start"],
     )
     return longest["start"], min(longest["end"], longest["start"] + SAMPLE_SECONDS)
+
+
+def direction(vector: Sequence[float]) -> list[float]:
+    length = math.hypot(*vector)
+    return [value / length for value in vector]
+
+
+def sounds_like(voice: Sequence[float], named: Iterable[tuple[str, Sequence[float]]]) -> str | None:
+    """The name whose voices this one is most like, if alike enough; None when none is.
+
+    named: each voice a person was named for, in any recording. A person's voices are averaged as
+    directions, so no one recording outweighs the others.
+    """
+    averaged: dict[str, list[float]] = {}
+    for name, other in named:
+        so_far = averaged.get(name, [0.0] * len(other))
+        averaged[name] = [a + b for a, b in zip(so_far, direction(other), strict=True)]
+    toward = direction(voice)
+    likeness = {
+        name: math.fsum(a * b for a, b in zip(toward, direction(mean), strict=True))
+        for name, mean in averaged.items()
+    }
+    best = max(likeness, key=likeness.__getitem__, default=None)
+    return best if best is not None and likeness[best] >= SAME_VOICE else None
 
 
 def clean_name(typed: str) -> str | None:

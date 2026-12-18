@@ -752,6 +752,13 @@ def audio_of(recording_id: str, key: str) -> list[Path]:
     return [folder / name for name in names if store.has_audio(folder / name)]
 
 
+def named_voices(view: RowView) -> list[tuple[str, list[float]]]:
+    """The names a recording's speakers were given, each with their voice, where it was kept."""
+    named = [speaker for speaker in view.speakers if speaker.name]
+    voices = store.load_voices(view.recording_id) if named else {}
+    return [(speaker.name, voices[speaker.key]) for speaker in named if speaker.key in voices]
+
+
 def speaker_row(
     recording_id: str, speaker: str, window: "HistoryWindow"
 ) -> tuple[Adw.ActionRow, Gtk.Button]:
@@ -1242,9 +1249,16 @@ class HistoryWindow(Adw.ApplicationWindow):
 
     def offer_names(self, picker: Gtk.MenuButton, recording_id: str, speaker: str) -> None:
         """A search over the names a speaker may be given, which takes a new one too."""
-        offered = window_view.names_offered(
-            self.rows[recording_id].view.attendees, [row.view for row in self.rows.values()]
-        )
+        views = [row.view for row in self.rows.values()]
+        offered = window_view.names_offered(self.rows[recording_id].view.attendees, views)
+        voice = store.load_voices(recording_id).get(speaker)
+        # Read as it opens, so it hears every name given until then.
+        heard_as = None
+        if voice is not None:
+            named = [pair for view in views for pair in named_voices(view)]
+            heard_as = window_view.sounds_like(voice, named)
+        if heard_as is not None:
+            offered = tuple(dict.fromkeys([heard_as, *offered]))
         search = Gtk.SearchEntry(placeholder_text=FIND_NAME)
         names = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         # The handlers hold no widget that holds them, or the row would never be freed.
@@ -1252,6 +1266,8 @@ class HistoryWindow(Adw.ApplicationWindow):
         search.connect("activate", self.name_entered, recording_id, speaker, offered)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         box.append(search)
+        if heard_as is not None:
+            box.append(Gtk.Label(label=f"Sounds like {heard_as}", xalign=0, wrap=True))
         box.append(
             Gtk.ScrolledWindow(
                 child=names,
