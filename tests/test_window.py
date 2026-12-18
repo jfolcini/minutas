@@ -4377,6 +4377,27 @@ def test_every_row_typed_but_not_applied_is_saved_when_the_settings_close(
     ) == ("http://gpu-box:8000/v1", "qwen3:8b", ISSUE_LINK, GITHUB_ISSUE)
 
 
+def test_rows_refused_as_typed_are_named_on_the_window_when_the_settings_close(
+    history: Callable[[], window.HistoryWindow], agaric_settings: FakeSettings
+) -> None:
+    settings.set_gitlab_link(ISSUE_LINK)
+    shown = history()
+    dialog = open_settings(shown)
+    dialog.summarizer.set_selected(2)
+    saved = settings.load()
+
+    dialog.server.set_text("file:///etc")
+    dialog.gitlab_link.set_text("https://gitlab.example.com/group")
+    dialog.github_link.set_text("https://github.com/owner")
+    close_settings(dialog)
+    draw(shown)
+
+    assert settings.load() == saved
+    said = window.NOT_SAVED.format(rows="Server, Default project or issue link, Default link")
+    assert said in texts(shown)
+    assert agaric_settings.given("gitlab") == [[["settings", "gitlab"], ""]]
+
+
 @pytest.mark.usefixtures("agaric_settings")
 def test_closing_the_settings_with_nothing_typed_saves_nothing(
     history: Callable[[], window.HistoryWindow],
