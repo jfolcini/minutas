@@ -14,8 +14,14 @@ transcript.json lists the turns that have words, in time order:
 
 start and end are seconds into the recording. speaker is a key, not a name: "Me" for the mic,
 and "Speaker 1", "Speaker 2"… for the call's speakers in the order they first speak. The app
-writes transcript.md from it, under the names the speakers have there. On failure the last line
-of stderr is the reason.
+writes transcript.md from it, under the names the speakers have there.
+
+voices.json holds each of the call's speakers' voice, by the same key, as pyannote's embedding of
+it, for the app to tell who they sound like:
+
+    {"Speaker 1": [0.0132, -0.0817, ...]}
+
+On failure the last line of stderr is the reason.
 
 On stdout it says how far it has got, one JSON line each time, flushed, which the worker shows:
 
@@ -74,6 +80,8 @@ class TranscriberError(Exception):
 
 
 # The worker says the same of the transcriber when the limit kills it instead.
+# Each speaker's voice, as pyannote's embedding of it: by its label, then by its key.
+Voices = dict[str, list[float]]
 DIARIZATION_KILLED = "Speaker detection ran out of its memory limit"
 
 
@@ -150,6 +158,19 @@ def number_speakers(speakers: Iterable[str]) -> dict[str, str]:
     return keys
 
 
+def keyed_voices(
+    paragraphs: Sequence[tuple[Turn, str]], transcript: Sequence[Segment], voices: Voices
+) -> Voices:
+    """The voices of the speakers in the transcript, by their key there."""
+    keys = number_speakers(turn.speaker for turn, _ in paragraphs)
+    speaking = {segment["speaker"] for segment in transcript}
+    return {
+        keys[label]: voice
+        for label, voice in voices.items()
+        if label in keys and keys[label] in speaking
+    }
+
+
 def segments(paragraphs: Sequence[tuple[Turn, str]]) -> list[Segment]:
     """One segment per turn that has words, the call's speakers numbered by their first turn.
 
@@ -189,16 +210,20 @@ def model_file(repository: str, file: str) -> Path:
     raise TranscriberError(msg)
 
 
-def write_transcript(folder: Path, transcript: Sequence[Segment]) -> None:
-    # A rename, so a transcriber stopped half-way leaves the previous transcript or none.
+def write_json(file: Path, written: object) -> None:
+    # A rename, so a transcriber stopped half-way leaves the previous file or none.
     with tempfile.NamedTemporaryFile(
-        "w", encoding="utf-8", dir=folder, prefix=".transcript.json.", suffix=".tmp", delete=False
+        "w", encoding="utf-8", dir=file.parent, prefix=f".{file.name}.", suffix=".tmp", delete=False
     ) as tmp:
-        json.dump(transcript, tmp, ensure_ascii=False, indent=2)
+        json.dump(written, tmp, ensure_ascii=False, indent=2)
         tmp.write("\n")
         tmp.flush()
         os.fsync(tmp.fileno())
-    Path(tmp.name).replace(folder / "transcript.json")
+    Path(tmp.name).replace(file)
+
+
+def write_transcript(folder: Path, transcript: Sequence[Segment]) -> None:
+    write_json(folder / "transcript.json", transcript)
 
 
 def find_speech(track: Path) -> list[tuple[int, int]]:
@@ -271,8 +296,9 @@ def report_embeddings(
         report(IDENTIFYING_SPEAKERS, completed, total)
 
 
-def diarize(pipeline_file: Path, call: Path) -> list[Turn]:
-    """Whom pyannote community-1 hears on the call, and when: one speaker at a time."""
+def diarize(pipeline_file: Path, call: Path) -> tuple[list[Turn], Voices]:
+    """Whom pyannote community-1 hears on the call, and when: one speaker at a time; and each
+    one's voice, by pyannote's label for them."""
     # Read when pyannote is imported: left alone, it reports every run to its makers.
     os.environ["PYANNOTE_METRICS_ENABLED"] = "false"
     import soundfile
@@ -293,10 +319,18 @@ def diarize(pipeline_file: Path, call: Path) -> list[Turn]:
         {"waveform": torch.from_numpy(audio)[None], "sample_rate": SAMPLE_RATE},
         hook=report_embeddings,
     )
-    return [
+    turns = [
         Turn(speaker, round(segment.start * SAMPLE_RATE), round(segment.end * SAMPLE_RATE))
         for segment, _, speaker in heard.exclusive_speaker_diarization.itertracks(yield_label=True)
     ]
+    labels = heard.speaker_diarization.labels()
+    voices: Voices = {
+        str(label): [float(value) for value in voice]
+        # A speaker its clustering never placed has zeros for a voice.
+        for label, voice in zip(labels, heard.speaker_embeddings, strict=True)
+        if any(voice)
+    }
+    return turns, voices
 
 
 def recognize(model: Path, folder: Path, turns: Sequence[Turn]) -> list[str]:
@@ -337,11 +371,12 @@ def recognize(model: Path, folder: Path, turns: Sequence[Turn]) -> list[str]:
     return texts
 
 
-def transcribe(folder: Path) -> list[Segment]:
+def transcribe(folder: Path) -> tuple[list[Segment], Voices]:
     model = model_file(COHERE, "config.json").parent
     pipeline = model_file(PYANNOTE, "config.yaml")
     speech = [Turn(ME, start, end) for start, end in find_speech(folder / MIC)]
     on_the_call = find_speech(folder / CALL)
+    voices: Voices = {}
     if on_the_call:
         # In a process of its own: what pyannote took, its libraries included, goes back whole
         # when it ends. Started afresh, since this one already runs torch's threads.
@@ -349,7 +384,7 @@ def transcribe(folder: Path) -> list[Segment]:
         report(IDENTIFYING_SPEAKERS, 0, 1)
         try:
             with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as apart:
-                heard = apart.submit(diarize, pipeline, folder / CALL).result()
+                heard, voices = apart.submit(diarize, pipeline, folder / CALL).result()
         except BrokenProcessPool:
             # At the memory limit the kernel kills the biggest process: pyannote's, not this one.
             raise TranscriberError(DIARIZATION_KILLED) from None
@@ -359,8 +394,10 @@ def transcribe(folder: Path) -> list[Segment]:
         turn for turn in merge_turns(speech) if turn.end - turn.start >= SHORTEST_SPEECH_SAMPLES
     ]
     if not turns:
-        return []
-    return segments(list(zip(turns, recognize(model, folder, turns), strict=True)))
+        return [], {}
+    paragraphs = list(zip(turns, recognize(model, folder, turns), strict=True))
+    transcript = segments(paragraphs)
+    return transcript, keyed_voices(paragraphs, transcript, voices)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -371,10 +408,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("folder", type=Path, help="the recording's folder")
     args = parser.parse_args(argv)
     try:
-        transcript = transcribe(args.folder)
+        transcript, voices = transcribe(args.folder)
     except TranscriberError as error:
         sys.stderr.write(f"{error}\n")
         return 1
+    write_json(args.folder / "voices.json", voices)
     write_transcript(args.folder, transcript)
     return 0
 

@@ -1188,6 +1188,26 @@ def test_write_transcript_replaces_the_old_one_and_leaves_nothing_else() -> None
     ]
 
 
+def test_load_voices_reads_each_speakers_voice_by_key() -> None:
+    recording_id = make_stopped(START)
+    voices = {"Speaker 1": [0.125, -0.5], "Speaker 2": [1.0, 0.0]}
+    (store.recording_dir(recording_id) / "voices.json").write_text(json.dumps(voices))
+
+    assert store.load_voices(recording_id) == voices
+
+
+def test_a_recording_transcribed_before_voices_were_kept_has_none() -> None:
+    assert store.load_voices(make_stopped(START)) == {}
+
+
+def test_voices_of_the_wrong_shape_are_refused() -> None:
+    recording_id = make_stopped(START)
+    (store.recording_dir(recording_id) / "voices.json").write_text('{"Speaker 1": ["0.5"]}')
+
+    with pytest.raises(ValueError, match="Speaker 1"):
+        store.load_voices(recording_id)
+
+
 def test_write_transcript_fails_without_the_transcribers_segments() -> None:
     recording_id = make_stopped(START)
 

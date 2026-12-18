@@ -468,6 +468,8 @@ SEGMENTS = [
     {"start": 60.0, "end": 64.0, "speaker": "Me", "text": "Dale."},
 ]
 MINE = [SEGMENTS[1], SEGMENTS[4]]
+# pyannote's embedding of each label's voice.
+VOICES = {"SPEAKER_00": [0.5, -0.25], "SPEAKER_01": [0.125, 0.75], "SPEAKER_02": [-1.0, 0.0]}
 # The masks pyannote asks an embedding for: of a chunk nobody speaks in, and of one someone does.
 SILENT, VOICED = [[0.0, 0.0, 0.0]], [[0.0, 1.0, 1.0]]
 
@@ -560,7 +562,16 @@ class FakePipeline:
                 "in a process of its own": self.stack.apart,
             }
         )
-        return types.SimpleNamespace(exclusive_speaker_diarization=self)
+        labels = self.labels()
+        return types.SimpleNamespace(
+            exclusive_speaker_diarization=self,
+            speaker_diarization=self,
+            # One row per label, in the order labels() gives them, as pyannote's numpy array.
+            speaker_embeddings=[self.stack.voices[label] for label in labels],
+        )
+
+    def labels(self) -> list[str]:
+        return sorted({speaker for _, _, speaker in self.stack.heard})
 
     def itertracks(self, *, yield_label: bool) -> Iterator[tuple[types.SimpleNamespace, str, str]]:
         assert yield_label
@@ -577,6 +588,7 @@ class FakeSpeechStack:
     def __init__(self) -> None:
         self.spoken: dict[str, dict[tuple[float, float], str]] = SPOKEN
         self.heard: list[tuple[float, float, str]] = HEARD
+        self.voices: dict[str, list[float]] = dict(VOICES)
         self.seconds = 68
         self.opened: list[str] = []
         self.block_settings: list[dict[str, object]] = []
@@ -813,10 +825,28 @@ def test_main_writes_who_said_what_in_time_order(
     assert main([str(recording)]) == 0
 
     assert transcript(recording) == SEGMENTS
+    # Speaker 2, SPEAKER_00, said nothing the transcript keeps.
+    assert json.loads((recording / "voices.json").read_text(encoding="utf-8")) == {
+        "Speaker 1": [0.125, 0.75],
+        "Speaker 3": [-1.0, 0.0],
+    }
     assert stack.pipelines == [pipeline]
     # Its pinned revision's snapshot, in the type its weights are stored in.
     assert stack.processors == [config.parent]
     assert stack.loaded == [(config.parent, "bfloat16")]
+
+
+def test_a_speaker_pyannote_has_no_voice_for_has_none_kept(
+    home: Path, stack: FakeSpeechStack, recording: Path
+) -> None:
+    install_models(home)
+    stack.voices["SPEAKER_02"] = [0.0, 0.0]
+
+    assert main([str(recording)]) == 0
+
+    assert json.loads((recording / "voices.json").read_text(encoding="utf-8")) == {
+        "Speaker 1": [0.125, 0.75]
+    }
 
 
 def test_speech_is_found_window_by_window_in_pieces_within_the_turn_limit(

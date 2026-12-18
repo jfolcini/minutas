@@ -1038,6 +1038,63 @@ def test_a_speaker_is_offered_the_names_given_before_after_the_attendees(
     ]
 
 
+def voices(recording_id: str, **kept: list[float]) -> None:
+    """What the transcriber keeps of each speaker's voice, by key: Speaker_1 for "Speaker 1"."""
+    by_key = {key.replace("_", " "): voice for key, voice in kept.items()}
+    (store.recording_dir(recording_id) / "voices.json").write_text(json.dumps(by_key))
+
+
+def hints(shown: window.HistoryWindow, picker: Gtk.MenuButton) -> list[str]:
+    """What the open picker says besides its choices."""
+    popover, _ = open_picker(shown, picker)
+    said = [
+        label.get_text()
+        for label in descendants(popover)
+        if isinstance(label, Gtk.Label) and label.get_text().startswith("Sounds like")
+    ]
+    picker.popdown()
+    settle()
+    return said
+
+
+def test_a_speaker_who_sounds_like_someone_named_before_is_offered_their_name_first(
+    history: Callable[[], window.HistoryWindow],
+) -> None:
+    older = recording(started=START - timedelta(days=7))
+    transcribe(SAID, older)
+    store.set_speaker_name(older, "Speaker 1", "Caro Paz")
+    store.set_speaker_name(older, "Speaker 2", "Eva Sosa")
+    voices(older, Speaker_1=[1.0, 0.0], Speaker_2=[0.0, 1.0])
+    transcribed()
+    voices(FIRST, Speaker_1=[0.1, 0.9], Speaker_2=[-1.0, 0.0])
+    shown = history()
+    row = expand(shown)
+
+    assert hints(shown, pickers(row)["Speaker 1"]) == ["Sounds like Eva Sosa"]
+    assert choices(shown, pickers(row)["Speaker 1"]) == ["Eva Sosa", *ATTENDEES, "Caro Paz"]
+    # Like no one named, Speaker 2 is offered the names as ever.
+    assert hints(shown, pickers(row)["Speaker 2"]) == []
+    assert choices(shown, pickers(row)["Speaker 2"]) == [*ATTENDEES, "Caro Paz", "Eva Sosa"]
+
+
+def test_a_voice_is_heard_as_no_one_but_a_named_speaker_whose_voice_was_kept(
+    history: Callable[[], window.HistoryWindow],
+) -> None:
+    older = recording(started=START - timedelta(days=7))
+    transcribe(SAID, older)
+    store.set_speaker_name(older, "Speaker 1", "Caro Paz")
+    # Caro's voice wasn't kept, as in a recording transcribed before voices were; the one kept
+    # is of a speaker nobody named.
+    voices(older, Speaker_2=[1.0, 0.0])
+    transcribed()
+    voices(FIRST, Speaker_1=[1.0, 0.0])
+    shown = history()
+    row = expand(shown)
+
+    assert hints(shown, pickers(row)["Speaker 1"]) == []
+    assert choices(shown, pickers(row)["Speaker 1"]) == [*ATTENDEES, "Caro Paz"]
+
+
 @pytest.mark.parametrize("attendee", ATTENDEES)
 def test_picking_an_attendee_names_the_speaker_in_the_transcript(
     history: Callable[[], window.HistoryWindow], attendee: str

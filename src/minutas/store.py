@@ -28,6 +28,8 @@ PARTS = ("mic.continued.opus", "call.continued.opus")
 # Each track with its part joined on, while the joiner writes and checks it.
 JOINED = ("mic.joined.opus", "call.joined.opus")
 SEGMENTS = "transcript.json"
+# Each of the call's speakers' voice, by their key in SEGMENTS, as the transcriber left it.
+VOICES = "voices.json"
 TRANSCRIPT = "transcript.md"
 # The transcriber's key for the mic track's speaker, who has no other name.
 ME = "Me"
@@ -145,6 +147,7 @@ JSON_OBJECT = TypeAdapter(dict[str, object])
 RECORDING = TypeAdapter(Recording)
 RUNS = TypeAdapter(list[Run])
 SEGMENT_LIST = TypeAdapter(list[Segment])
+VOICE_MAP = TypeAdapter(dict[str, list[float]], config=ConfigDict(strict=True))
 
 
 def data_dir() -> Path:
@@ -505,6 +508,15 @@ def load_segments(recording_id: str) -> list[Segment]:
     return SEGMENT_LIST.validate_json(
         (recording_dir(recording_id) / SEGMENTS).read_text(encoding="utf-8")
     )
+
+
+def load_voices(recording_id: str) -> dict[str, list[float]]:
+    """Each of the call's speakers' voice, by their key; none for a recording transcribed before
+    Minutas kept them."""
+    file = recording_dir(recording_id) / VOICES
+    if not file.is_file():
+        return {}
+    return VOICE_MAP.validate_json(file.read_text(encoding="utf-8"))
 
 
 def save_speakers(recording: Recording, segments: list[Segment], speakers: dict[str, str]) -> None:

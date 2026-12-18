@@ -1,3 +1,4 @@
+import math
 from dataclasses import replace
 from typing import cast
 
@@ -555,6 +556,50 @@ def test_a_sample_is_heard_from_a_turn_none_of_theirs_outlasts(
         and end == min(segment["end"], start + window_view.SAMPLE_SECONDS)
         for segment in theirs
     )
+
+
+def test_a_voice_sounds_like_the_name_whose_voices_it_is_closest_to() -> None:
+    named = [
+        ("Ana Díaz", [1.0, 0.0, 0.0]),
+        # Two meetings' worth of Caro, averaged as directions: a loud one counts no more.
+        ("Caro Paz", [0.0, 10.0, 0.0]),
+        ("Caro Paz", [0.0, 0.0, 1.0]),
+    ]
+
+    # Ana's at 0.6; Caro's average at 0.8 times 1/sqrt(2), about 0.57.
+    assert window_view.sounds_like([0.6, 0.8, 0.0], named) == "Ana Díaz"
+    # Caro's at 0.42 + 0.42 over sqrt(2), about 0.59; Ana's at 0.08.
+    assert window_view.sounds_like([0.08, 0.59, 0.59], named) == "Caro Paz"
+
+
+def test_a_voice_like_no_one_named_sounds_like_nobody() -> None:
+    ana = [("Ana Díaz", [1.0, 0.0])]
+
+    # At 0.486, just short of SAME_VOICE; at 0.507, just past it.
+    assert window_view.sounds_like([1.0, 1.8], ana) is None
+    assert window_view.sounds_like([1.0, 1.7], ana) == "Ana Díaz"
+    assert window_view.sounds_like([1.0, 0.0], []) is None
+
+
+VOICE = st.lists(st.floats(min_value=-1, max_value=1), min_size=3, max_size=3).filter(
+    lambda voice: math.hypot(*voice) > 1e-3
+)
+
+
+@given(
+    VOICE,
+    st.floats(min_value=1e-3, max_value=1e3),
+    st.lists(st.tuples(st.text().filter(lambda name: name != "Ana Díaz"), VOICE)),
+)
+def test_a_voice_named_once_sounds_like_that_name_however_loud_or_whoever_else_is_named(
+    voice: list[float], loudness: float, others: list[tuple[str, list[float]]]
+) -> None:
+    named = [("Ana Díaz", [value * loudness for value in voice])]
+    heard_as = window_view.sounds_like(voice, [*named, *others])
+
+    # Someone at least as alike may come first, but never no one.
+    assert heard_as is not None
+    assert heard_as in {"Ana Díaz", *(name for name, _ in others)}
 
 
 @pytest.mark.parametrize("status", ["queued", "running"])
