@@ -899,6 +899,53 @@ def test_transcribe_reports_a_worker_that_will_not_start(
     assert [run["status"] for run in store.load_runs(recording_id)] == ["failed"]
 
 
+def named(started: datetime, **voices: tuple[str, list[float]]) -> None:
+    """A transcribed recording whose speakers were named, each while it had that voice:
+    Speaker_1=("Ana Díaz", [1.0, 0.0]) for "Speaker 1"."""
+    recording_id = store.create_recording(started)["id"]
+    folder = store.recording_dir(recording_id)
+    said = [
+        store.Segment(start=1.0, end=2.0, speaker=key.replace("_", " "), text="Sí.")
+        for key in voices
+    ]
+    (folder / "transcript.json").write_text(json.dumps(said))
+    store.write_transcript(recording_id)
+    heard = {key.replace("_", " "): voice for key, (_, voice) in voices.items()}
+    (folder / "voices.json").write_text(json.dumps(heard))
+    for key, (name, _) in voices.items():
+        store.set_speaker_name(recording_id, key.replace("_", " "), name)
+
+
+def test_voices_says_how_alike_the_voices_named_are(capsys: pytest.CaptureFixture[str]) -> None:
+    named(START, Speaker_1=("Ana Díaz", [1.0, 0.0]), Speaker_2=("Caro Paz", [0.0, 1.0]))
+    named(
+        START + timedelta(days=1),
+        Speaker_1=("Ana Díaz", [0.8, 0.6]),
+        Speaker_2=("Caro Paz", [0.6, 0.8]),
+    )
+
+    assert main(["voices"]) == 0
+
+    # Ana with Ana at 0.80, Caro with Caro at 0.80; Caro's second voice with Ana's second at 0.96.
+    assert capsys.readouterr().out == (
+        "Same person: 2 pairs, least alike 0.80\n"
+        "Different people: 4 pairs, most alike 0.96\n"
+        "A name is offered at 0.50 or more.\n"
+    )
+
+
+def test_voices_with_too_few_named_says_so(capsys: pytest.CaptureFixture[str]) -> None:
+    named(START, Speaker_1=("Ana Díaz", [1.0, 0.0]))
+
+    assert main(["voices"]) == 0
+
+    assert capsys.readouterr().out == (
+        "Same person: no two voices given one name yet\n"
+        "Different people: no two voices given different names yet\n"
+        "A name is offered at 0.50 or more.\n"
+    )
+
+
 @pytest.mark.usefixtures("fake_recorder")
 def test_repair_closes_a_recording_whose_recorder_is_gone_and_starts_the_worker(
     fake_worker: FakeWorker,

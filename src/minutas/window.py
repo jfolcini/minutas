@@ -752,27 +752,19 @@ def audio_of(recording_id: str, key: str) -> list[Path]:
     return [folder / name for name in names if store.has_audio(folder / name)]
 
 
-def named_voices(view: RowView) -> list[tuple[str, list[float]]]:
-    """The names a recording's speakers were given, each with their voice, where it was kept."""
-    named = [speaker for speaker in view.speakers if speaker.name]
-    voices = store.load_voices(view.recording_id) if named else {}
-    return [(speaker.name, voices[speaker.key]) for speaker in named if speaker.key in voices]
-
-
-def speaker_row(
-    recording_id: str, speaker: str, window: "HistoryWindow"
-) -> tuple[Adw.ActionRow, Gtk.Button]:
+class SpeakerControls:
     """A speaker's row: the name it goes by, Play, which plays a sample of their voice, and the
     picker that gives it a name."""
-    row = text_row(speaker)
-    play = button("Play", window.play_sample, recording_id, speaker)
-    play.set_tooltip_text("Play a sample of their voice")
-    picker = Gtk.MenuButton(label="Name", valign=Gtk.Align.CENTER)
-    # Made each time it opens, so it offers every name given until then.
-    picker.set_create_popup_func(window.offer_names, recording_id, speaker)
-    row.add_suffix(play)
-    row.add_suffix(picker)
-    return row, play
+
+    def __init__(self, recording_id: str, speaker: str, window: "HistoryWindow") -> None:
+        self.row = text_row(speaker)
+        self.play = button("Play", window.play_sample, recording_id, speaker)
+        self.play.set_tooltip_text("Play a sample of their voice")
+        picker = Gtk.MenuButton(label="Name", valign=Gtk.Align.CENTER)
+        # Made each time it opens, so it offers every name given until then.
+        picker.set_create_popup_func(window.offer_names, recording_id, speaker)
+        self.row.add_suffix(self.play)
+        self.row.add_suffix(picker)
 
 
 class ActionControls:
@@ -823,8 +815,7 @@ class Details:
         recording_id = view.recording_id
         self.expander = expander
         self.window = window
-        self.speakers: dict[str, Adw.ActionRow] = {}
-        self.samples: dict[str, Gtk.Button] = {}
+        self.speakers: dict[str, SpeakerControls] = {}
         self.tracks = {
             track.key: TrackControls(track.title, track.key, recording_id, window)
             for track in view.tracks
@@ -876,12 +867,12 @@ class Details:
             self.publish_gitlab.row,
             self.publish_github.row,
         )
-        for row in [*self.speakers.values(), *below]:
+        for row in [*(controls.row for controls in self.speakers.values()), *below]:
             self.expander.remove(row)
-        rows = {key: speaker_row(view.recording_id, key, self.window) for key in speakers}
-        self.speakers = {key: row for key, (row, _) in rows.items()}
-        self.samples = {key: play for key, (_, play) in rows.items()}
-        for row in [*self.speakers.values(), *below]:
+        self.speakers = {
+            key: SpeakerControls(view.recording_id, key, self.window) for key in speakers
+        }
+        for row in [*(controls.row for controls in self.speakers.values()), *below]:
             self.expander.add_row(row)
 
     def display(self, view: RowView) -> None:
@@ -899,8 +890,8 @@ class Details:
         self.list_speakers(view)
         call = next(track for track in view.tracks if track.key == CALL)
         for speaker in view.speakers:
-            self.speakers[speaker.key].set_subtitle(speaker.name)
-            self.samples[speaker.key].set_sensitive(call.available)
+            self.speakers[speaker.key].row.set_subtitle(speaker.name)
+            self.speakers[speaker.key].play.set_sensitive(call.available)
         self.summarize.display(view.summarize)
         # Each new label is a new box and label inside the button, even an unchanged one.
         if self.presets.get_label() != view.summarize.menu:
@@ -1255,7 +1246,7 @@ class HistoryWindow(Adw.ApplicationWindow):
         # Read as it opens, so it hears every name given until then.
         heard_as = None
         if voice is not None:
-            named = [pair for view in views for pair in named_voices(view)]
+            named = [pair for kept in store.load_recordings() for pair in store.named_voices(kept)]
             heard_as = window_view.sounds_like(voice, named)
         if heard_as is not None:
             offered = tuple(dict.fromkeys([heard_as, *offered]))

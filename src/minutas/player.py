@@ -59,6 +59,8 @@ class Player(Pipeline):
         self.speed = 1.0
         # Where play_from() starts, until the pipeline can seek there.
         self.starting_at: float | None = None
+        # Pause was pressed, and Play not since: a seek play_from() waited for leaves it paused.
+        self.held = False
 
     @override
     def heard(self, _bus: Gst.Bus, message: Gst.Message) -> bool:
@@ -66,17 +68,20 @@ class Player(Pipeline):
         if message.type == Gst.MessageType.ASYNC_DONE and self.starting_at is not None:
             self.seek(self.starting_at)
             self.starting_at = None
-            self.play()
+            if not self.held:
+                self.play()
         return super().heard(_bus, message)
 
     def play_from(self, seconds: float) -> None:
         self.starting_at = seconds
-        self.pause()
+        self.pipeline.set_state(Gst.State.PAUSED)
 
     def play(self) -> None:
+        self.held = False
         self.pipeline.set_state(Gst.State.PLAYING)
 
     def pause(self) -> None:
+        self.held = True
         self.pipeline.set_state(Gst.State.PAUSED)
 
     def position(self) -> tuple[float, float]:

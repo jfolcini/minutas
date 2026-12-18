@@ -3,6 +3,7 @@
 No GTK and no files here: the window draws what these functions return.
 """
 
+import itertools
 import math
 import re
 import unicodedata
@@ -29,7 +30,8 @@ TRACK_TITLES = dict(zip(store.TRACKS, ("Microphone", "Call"), strict=True))
 # The track the call's speakers are heard on.
 CALL = store.TRACKS[1]
 # How alike two voices must be, as the cosine of the angle between pyannote's embeddings of them,
-# for one's name to be offered first for the other. A first guess, to be tuned on real meetings.
+# for one's name to be offered first for the other. A first guess: `minutas voices` shows where
+# the voices named so far put it.
 SAME_VOICE = 0.5
 # Long enough to know a voice by, short enough to hear every speaker's in turn.
 SAMPLE_SECONDS = 10.0
@@ -235,13 +237,26 @@ def sounds_like(voice: Sequence[float], named: Iterable[tuple[str, Sequence[floa
     for name, other in named:
         so_far = averaged.get(name, [0.0] * len(other))
         averaged[name] = [a + b for a, b in zip(so_far, direction(other), strict=True)]
-    toward = direction(voice)
-    likeness = {
-        name: math.fsum(a * b for a, b in zip(toward, direction(mean), strict=True))
-        for name, mean in averaged.items()
-    }
-    best = max(likeness, key=likeness.__getitem__, default=None)
-    return best if best is not None and likeness[best] >= SAME_VOICE else None
+    alike = {name: likeness(voice, mean) for name, mean in averaged.items()}
+    best = max(alike, key=alike.__getitem__, default=None)
+    return best if best is not None and alike[best] >= SAME_VOICE else None
+
+
+def likeness(voice: Sequence[float], other: Sequence[float]) -> float:
+    """The cosine of the angle between two voices: 1 for one voice, about 0 for strangers."""
+    return math.fsum(a * b for a, b in zip(direction(voice), direction(other), strict=True))
+
+
+def voice_likeness(
+    named: Sequence[tuple[str, Sequence[float]]],
+) -> tuple[list[float], list[float]]:
+    """How alike each two named voices are, for SAME_VOICE to be set between the two lists: those
+    given the same name, and those given different ones."""
+    same: list[float] = []
+    different: list[float] = []
+    for (name, voice), (other_name, other) in itertools.combinations(named, 2):
+        (same if name == other_name else different).append(likeness(voice, other))
+    return same, different
 
 
 def clean_name(typed: str) -> str | None:

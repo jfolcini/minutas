@@ -1208,6 +1208,53 @@ def test_voices_of_the_wrong_shape_are_refused() -> None:
         store.load_voices(recording_id)
 
 
+def test_a_name_given_keeps_the_voice_the_speaker_had_then() -> None:
+    recording_id = make_stopped(START)
+    folder = store.recording_dir(recording_id)
+    said = [
+        store.Segment(start=1.0, end=2.0, speaker=f"Speaker {n}", text="Sí.") for n in (1, 2, 3)
+    ]
+    (folder / "transcript.json").write_text(json.dumps(said))
+    store.write_transcript(recording_id)
+    (folder / "voices.json").write_text(json.dumps({"Speaker 1": [1.0], "Speaker 2": [2.0]}))
+
+    store.set_speaker_name(recording_id, "Speaker 1", "Caro Paz")
+    store.set_speaker_name(recording_id, "Speaker 3", "Eva Sosa")
+    (folder / "voices.json").write_text(json.dumps({"Speaker 1": [3.0], "Speaker 2": [4.0]}))
+    store.set_speaker_name(recording_id, "Speaker 2", "Ana Díaz")
+
+    # Eva's voice wasn't kept, so she has none; Caro keeps hers from before.
+    assert store.load_recording(recording_id).get("voices") == {
+        "Speaker 1": [1.0],
+        "Speaker 2": [4.0],
+    }
+    # Named again, the name takes the voice heard now, and one heard nowhere drops the old.
+    store.set_speaker_name(recording_id, "Speaker 1", "Caro Paz")
+    (folder / "voices.json").write_text("{}")
+    store.set_speaker_name(recording_id, "Speaker 2", "Ana Díaz")
+    assert store.load_recording(recording_id).get("voices") == {"Speaker 1": [3.0]}
+
+
+def test_a_name_dropped_by_run_again_leaves_its_old_voice_unpaired() -> None:
+    recording_id = make_stopped(START)
+    folder = store.recording_dir(recording_id)
+
+    def heard(*keys: str) -> None:
+        said = [store.Segment(start=1.0, end=2.0, speaker=key, text="Sí.") for key in keys]
+        (folder / "transcript.json").write_text(json.dumps(said))
+        store.write_transcript(recording_id)
+
+    heard("Speaker 1", "Speaker 2")
+    (folder / "voices.json").write_text(json.dumps({"Speaker 1": [1.0], "Speaker 2": [2.0]}))
+    store.set_speaker_name(recording_id, "Speaker 1", "Caro Paz")
+    store.set_speaker_name(recording_id, "Speaker 2", "Eva Sosa")
+    # Run again hears no Speaker 2, and the next one hears a Speaker 2 nobody has named.
+    heard("Speaker 1")
+    heard("Speaker 1", "Speaker 2")
+
+    assert store.named_voices(store.load_recording(recording_id)) == [("Caro Paz", [1.0])]
+
+
 def test_write_transcript_fails_without_the_transcribers_segments() -> None:
     recording_id = make_stopped(START)
 

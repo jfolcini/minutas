@@ -22,6 +22,7 @@ from minutas import (
     settings,
     store,
     summarizer,
+    window_view,
     worker,
 )
 
@@ -165,6 +166,26 @@ def record_discard(_: argparse.Namespace) -> int:
     store.write_status()
     if refused is not None:
         return fail(f"Stopped recording, but could not move it to the Trash: {refused}")
+    return 0
+
+
+def voices(_: argparse.Namespace) -> int:
+    """How alike the voices named so far are, to tell where SAME_VOICE should sit."""
+    named = [
+        pair for recording in store.load_recordings() for pair in store.named_voices(recording)
+    ]
+    same, different = window_view.voice_likeness(named)
+    sys.stdout.writelines(
+        [
+            f"Same person: {len(same)} pairs, least alike {min(same):.2f}\n"
+            if same
+            else "Same person: no two voices given one name yet\n",
+            f"Different people: {len(different)} pairs, most alike {max(different):.2f}\n"
+            if different
+            else "Different people: no two voices given different names yet\n",
+            f"A name is offered at {window_view.SAME_VOICE:.2f} or more.\n",
+        ]
+    )
     return 0
 
 
@@ -505,14 +526,19 @@ def build_parser() -> argparse.ArgumentParser:
     stopped.add_argument("recording_id")
     stopped.set_defaults(handler=record_stopped)
 
-    commands.add_parser(
-        "repair",
-        help="close a recording whose recorder is gone and resume the queued transcriptions"
-        " (the extension runs this at login)",
-    ).set_defaults(handler=repair)
-    commands.add_parser(
-        "update", help="move to the latest release and run its install.sh"
-    ).set_defaults(handler=update)
+    for name, does, handler in (
+        (
+            "repair",
+            (
+                "close a recording whose recorder is gone and resume the queued transcriptions"
+                " (the extension runs this at login)"
+            ),
+            repair,
+        ),
+        ("update", "move to the latest release and run its install.sh", update),
+        ("voices", "how alike the voices of the speakers named so far are", voices),
+    ):
+        commands.add_parser(name, help=does).set_defaults(handler=handler)
 
     transcribe_command = commands.add_parser("transcribe", help="transcribe a recording again")
     transcribe_command.add_argument("recording_id")
