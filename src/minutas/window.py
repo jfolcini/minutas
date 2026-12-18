@@ -1990,7 +1990,9 @@ class HistoryWindow(Adw.ApplicationWindow):
         if typed and target is None:
             dialog.github.set_description(NOT_A_GITHUB_LINK)
             return
-        settings.set_github_link(None if target is None else target.link)
+        link = None if target is None else target.link
+        settings.set_github_link(link)
+        entry.set_text(link or "")
         dialog.github.set_description(GITHUB_LINK_NOTE)
 
     def list_presets(self, presets: Gtk.MenuButton, recording_id: str) -> None:

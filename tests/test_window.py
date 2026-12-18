@@ -3998,12 +3998,12 @@ def test_the_default_github_link_is_saved_cleared_or_refused_as_typed(
     dialog.github_link.emit("apply")
 
     assert dialog.github.get_description() == window.GITHUB_LINK_NOTE
-    assert settings.github_link() == GITHUB_ISSUE
+    assert (settings.github_link(), dialog.github_link.get_text()) == (GITHUB_ISSUE, GITHUB_ISSUE)
 
     dialog.github_link.set_text(" ")
     dialog.github_link.emit("apply")
 
-    assert settings.github_link() is None
+    assert (settings.github_link(), dialog.github_link.get_text()) == (None, "")
     dialog.close()
 
 
@@ -4396,6 +4396,21 @@ def test_rows_refused_as_typed_are_named_on_the_window_when_the_settings_close(
     said = window.NOT_SAVED.format(rows="Server, Default project or issue link, Default link")
     assert said in texts(shown)
     assert agaric_settings.given("gitlab") == [[["settings", "gitlab"], ""]]
+
+
+@pytest.mark.usefixtures("agaric_settings")
+def test_a_link_saved_cleaned_up_as_the_settings_close_is_not_called_refused(
+    history: Callable[[], window.HistoryWindow],
+) -> None:
+    shown = history()
+    dialog = open_settings(shown)
+
+    dialog.github_link.set_text(f"{GITHUB_ISSUE}#issuecomment-1")
+    close_settings(dialog)
+    draw(shown)
+
+    assert settings.github_link() == GITHUB_ISSUE
+    assert [text for text in texts(shown) if text.startswith("Not saved")] == []
 
 
 @pytest.mark.usefixtures("agaric_settings")
