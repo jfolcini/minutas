@@ -30,7 +30,7 @@ Optional context may be provided: group name, date, attendees, agenda, previous 
 
 ## Output (Markdown; omit empty sections; no other sections)
 
-**Outcome:** 2–4 bullets. Where things stand now, not a list of topics covered.
+**TL;DR:** one sentence: where things stand now, not a list of topics covered and not a restatement of the decisions below.
 
 ### Decisions
 
@@ -63,4 +63,4 @@ Context a reader needs that fits nowhere above: data presented, options consider
 
 ## Budget
 
-About 500 words including tables; 600 is a hard ceiling. Shorter is fine for short meetings. Do not pad. If over, trim Notes first, then Outcome. Never drop a Decision, Action or Needs-confirmation item.
+About 500 words including tables; 600 is a hard ceiling. Shorter is fine for short meetings. Do not pad. If over, trim Notes first. Never drop a Decision, Action or Needs-confirmation item.
