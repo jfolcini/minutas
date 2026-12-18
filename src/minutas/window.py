@@ -393,6 +393,7 @@ class SettingsDialog(Adw.PreferencesDialog):
         self.save_limits.connect("clicked", window.save_audio_limits)
         self.audio.add(self.save_limits)
         self.connect("close-attempt", window.settings_closing)
+        self.connect("closed", window.settings_closed)
 
         self.top_bar = self.top_bar_group(window)
 
@@ -1670,6 +1671,18 @@ class HistoryWindow(Adw.ApplicationWindow):
         question.set_response_appearance("discard", Adw.ResponseAppearance.DESTRUCTIVE)
         question.set_response_appearance("save", Adw.ResponseAppearance.SUGGESTED)
         question.choose(dialog, None, self.closing_chosen, dialog)
+
+    def settings_closed(self, dialog: SettingsDialog) -> None:
+        """Applies what was typed into a row but never applied: closing doesn't drop it."""
+        for row, saved in (
+            (dialog.my_name, settings.my_name()),
+            (dialog.server, settings.local_server()),
+            (dialog.local_model, settings.local_model()),
+            (dialog.gitlab_link, settings.gitlab_link()),
+            (dialog.github_link, settings.github_link()),
+        ):
+            if row.get_text().strip() != (saved or ""):
+                row.emit("apply")
 
     def closing_chosen(
         self, question: Adw.AlertDialog, result: Gio.AsyncResult, dialog: SettingsDialog

@@ -4321,6 +4321,76 @@ def test_my_name_puts_my_lines_under_it_in_every_transcript_and_empty_puts_back_
     dialog.close()
 
 
+def close_settings(dialog: window.SettingsDialog) -> None:
+    """Closes the Settings, as Escape or the close button does, and waits until they are gone."""
+    gone: list[bool] = []
+    dialog.connect("closed", lambda _dialog: gone.append(True))
+    dialog.close()
+    wait_until(lambda: gone == [True])
+
+
+@pytest.mark.usefixtures("agaric_settings")
+def test_a_name_typed_but_not_applied_is_saved_when_the_settings_close(
+    history: Callable[[], window.HistoryWindow],
+) -> None:
+    transcribed()
+    shown = history()
+    dialog = open_settings(shown)
+
+    dialog.my_name.set_text(" Javier ")
+    close_settings(dialog)
+
+    assert settings.my_name() == "Javier"
+    assert "[00:00:11] **Javier:** Dale.\n" in read_transcript()
+    ctrl_f(shown)
+    search(shown, "Javier dale")
+    assert found(shown) == ["Weekly sync"]
+    dialog = open_settings(shown)
+    assert dialog.my_name.get_text() == "Javier"
+
+    dialog.my_name.set_text("")
+    close_settings(dialog)
+
+    assert settings.my_name() is None
+    assert "[00:00:11] **Me:** Dale.\n" in read_transcript()
+    assert open_settings(shown).my_name.get_text() == ""
+
+
+def test_every_row_typed_but_not_applied_is_saved_when_the_settings_close(
+    history: Callable[[], window.HistoryWindow], agaric_settings: FakeSettings
+) -> None:
+    dialog = open_settings(history())
+    dialog.summarizer.set_selected(2)
+    agaric_settings.will("gitlab", "", f"{GLAB_LOGGED_IN}\n", command="gitlab")
+
+    dialog.server.set_text(" http://gpu-box:8000/v1 ")
+    dialog.local_model.set_text(" qwen3:8b ")
+    dialog.gitlab_link.set_text(f" {ISSUE_LINK}#note_1 ")
+    dialog.github_link.set_text(f" {GITHUB_ISSUE} ")
+    close_settings(dialog)
+
+    assert (
+        settings.local_server(),
+        settings.local_model(),
+        settings.gitlab_link(),
+        settings.github_link(),
+    ) == ("http://gpu-box:8000/v1", "qwen3:8b", ISSUE_LINK, GITHUB_ISSUE)
+
+
+@pytest.mark.usefixtures("agaric_settings")
+def test_closing_the_settings_with_nothing_typed_saves_nothing(
+    history: Callable[[], window.HistoryWindow],
+) -> None:
+    settings.set_my_name("Javier")
+    settings.set_gitlab_link(ISSUE_LINK)
+    saved = settings.load()
+    dialog = open_settings(history())
+
+    close_settings(dialog)
+
+    assert settings.load() == saved
+
+
 def settings_group(dialog: window.SettingsDialog, title: str) -> Adw.PreferencesGroup:
     [group] = [
         group
