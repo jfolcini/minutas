@@ -341,3 +341,21 @@ def test_a_mix_that_cannot_be_written_says_why(tracks: tuple[Path, Path], tmp_pa
     [said] = saved
     assert said is not None
     assert "mixed.opus" in said
+
+
+def test_a_track_plays_from_a_place_asked_before_it_has_started(
+    tracks: tuple[Path, Path],
+) -> None:
+    _, call = tracks
+    ended: list[str | None] = []
+    playing = player.Player([call], ended.append)
+
+    playing.play_from(1.5)
+    until(lambda: playing.pipeline.get_state(0)[1] == Gst.State.PLAYING)
+    buffers = heard(playing)
+    until(lambda: ended != [])
+
+    # It goes on to the end from there, with nothing of the first second and a half before it.
+    assert buffers[0][0] == pytest.approx(1.5, abs=SLACK_SECONDS)
+    assert len(joined(buffers)) / RATE == pytest.approx(SECONDS - 1.5, abs=SLACK_SECONDS)
+    assert ended == [None]

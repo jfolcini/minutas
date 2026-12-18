@@ -39,6 +39,7 @@ from minutas import (  # noqa: E402
     worker,
 )
 from minutas.window_view import (  # noqa: E402
+    CALL,
     MIXED,
     PUBLISH,
     PUBLISH_GITHUB,
@@ -682,11 +683,16 @@ class TrackControls:
         self.playing: player.Player | None = None
         self.paused = False
         self.ticking = 0
+        # Where a speaker's sample ends: it pauses there, to go on from there if asked.
+        self.pause_at: float | None = None
 
-    def start(self, playing: player.Player) -> None:
+    def start(self, playing: player.Player, at: float = 0.0) -> None:
         self.playing = playing
         self.show_paused(paused=False)
-        playing.play()
+        if at:
+            playing.play_from(at)
+        else:
+            playing.play()
         self.show_position()
         self.ticking = GLib.timeout_add(POSITION_EVERY_MS, self.show_position)
         self.play.set_visible(False)
@@ -713,6 +719,9 @@ class TrackControls:
 
     def show_position(self) -> bool:
         at, length = self.now_playing().position()
+        if self.pause_at is not None and not self.paused and at >= self.pause_at:
+            self.pause_at = None
+            self.toggle_pause()
         self.position.set_range(0, length)
         self.position.set_value(at)
         self.time.set_label(f"{window_view.clock(at)} / {window_view.clock(length)}")
@@ -724,6 +733,7 @@ class TrackControls:
             return
         self.playing.stop()
         self.playing = None
+        self.pause_at = None
         GLib.source_remove(self.ticking)
         working = self.player.get_focus_child() is not None
         self.player.set_visible(False)
@@ -742,14 +752,20 @@ def audio_of(recording_id: str, key: str) -> list[Path]:
     return [folder / name for name in names if store.has_audio(folder / name)]
 
 
-def speaker_row(recording_id: str, speaker: str, window: "HistoryWindow") -> Adw.ActionRow:
-    """A speaker's row: the name it goes by, and the picker that gives it one."""
+def speaker_row(
+    recording_id: str, speaker: str, window: "HistoryWindow"
+) -> tuple[Adw.ActionRow, Gtk.Button]:
+    """A speaker's row: the name it goes by, Play, which plays a sample of their voice, and the
+    picker that gives it a name."""
     row = text_row(speaker)
+    play = button("Play", window.play_sample, recording_id, speaker)
+    play.set_tooltip_text("Play a sample of their voice")
     picker = Gtk.MenuButton(label="Name", valign=Gtk.Align.CENTER)
     # Made each time it opens, so it offers every name given until then.
     picker.set_create_popup_func(window.offer_names, recording_id, speaker)
+    row.add_suffix(play)
     row.add_suffix(picker)
-    return row
+    return row, play
 
 
 class ActionControls:
@@ -801,6 +817,7 @@ class Details:
         self.expander = expander
         self.window = window
         self.speakers: dict[str, Adw.ActionRow] = {}
+        self.samples: dict[str, Gtk.Button] = {}
         self.tracks = {
             track.key: TrackControls(track.title, track.key, recording_id, window)
             for track in view.tracks
@@ -854,7 +871,9 @@ class Details:
         )
         for row in [*self.speakers.values(), *below]:
             self.expander.remove(row)
-        self.speakers = {key: speaker_row(view.recording_id, key, self.window) for key in speakers}
+        rows = {key: speaker_row(view.recording_id, key, self.window) for key in speakers}
+        self.speakers = {key: row for key, (row, _) in rows.items()}
+        self.samples = {key: play for key, (_, play) in rows.items()}
         for row in [*self.speakers.values(), *below]:
             self.expander.add_row(row)
 
@@ -871,8 +890,10 @@ class Details:
         self.delete.set_tooltip_text(view.delete_disabled or None)
         self.transcribe.display(view.transcribe)
         self.list_speakers(view)
+        call = next(track for track in view.tracks if track.key == CALL)
         for speaker in view.speakers:
             self.speakers[speaker.key].set_subtitle(speaker.name)
+            self.samples[speaker.key].set_sensitive(call.available)
         self.summarize.display(view.summarize)
         # Each new label is a new box and label inside the button, even an unchanged one.
         if self.presets.get_label() != view.summarize.menu:
@@ -1288,14 +1309,20 @@ class HistoryWindow(Adw.ApplicationWindow):
         store.set_typed_name(recording_id, name)
         store.write_status()
 
-    def play(self, _button: Gtk.Button, recording_id: str, key: str) -> None:
+    def play(self, _button: Gtk.Button, recording_id: str, key: str, *, at: float = 0.0) -> None:
         # One at a time: two would talk over each other.
         self.stop_playing()
         # Made on Play and dropped when it stops: no decoder waits behind a row nobody plays.
         playing = player.Player(
             audio_of(recording_id, key), partial(self.play_ended, recording_id, key)
         )
-        self.details[recording_id].tracks[key].start(playing)
+        self.details[recording_id].tracks[key].start(playing, at)
+
+    def play_sample(self, _button: Gtk.Button, recording_id: str, speaker: str) -> None:
+        """Plays a speaker's sample in the call's player, which pauses at its end."""
+        start, end = window_view.sample(store.load_segments(recording_id), speaker)
+        self.play(_button, recording_id, CALL, at=start)
+        self.details[recording_id].tracks[CALL].pause_at = end
 
     def stop_playing(self) -> None:
         for details in self.details.values():
@@ -1317,7 +1344,10 @@ class HistoryWindow(Adw.ApplicationWindow):
         recording_id: str,
         key: str,
     ) -> bool:
-        self.details[recording_id].tracks[key].now_playing().seek(seconds)
+        controls = self.details[recording_id].tracks[key]
+        # Moved elsewhere, it is no longer the sample, and plays on.
+        controls.pause_at = None
+        controls.now_playing().seek(seconds)
         # The slider moves to where it was dragged.
         return False
 

@@ -25,6 +25,10 @@ COMMAND_TITLES = {
     PUBLISH_GITHUB: "Publish to GitHub",
 }
 TRACK_TITLES = dict(zip(store.TRACKS, ("Microphone", "Call"), strict=True))
+# The track the call's speakers are heard on.
+CALL = store.TRACKS[1]
+# Long enough to know a voice by, short enough to hear every speaker's in turn.
+SAMPLE_SECONDS = 10.0
 # The row that plays the tracks that hold audio mixed, as Publish to Agaric mixes them.
 MIXED, MIXED_TITLE = "mixed", "Microphone and call"
 SPEEDS = (1.0, 1.25, 1.5, 1.75, 2.0)
@@ -200,6 +204,16 @@ def clock(seconds: float) -> str:
     minutes, whole = divmod(int(seconds), 60)
     hours, minutes = divmod(minutes, 60)
     return f"{hours}:{minutes:02}:{whole:02}" if hours else f"{minutes}:{whole:02}"
+
+
+def sample(segments: Iterable[store.Segment], speaker: str) -> tuple[float, float]:
+    """Where to hear a speaker's voice, in seconds into the recording: the start of their longest
+    turn, where they say the most in one go, for SAMPLE_SECONDS at most."""
+    longest = max(
+        (segment for segment in segments if segment["speaker"] == speaker),
+        key=lambda segment: segment["end"] - segment["start"],
+    )
+    return longest["start"], min(longest["end"], longest["start"] + SAMPLE_SECONDS)
 
 
 def clean_name(typed: str) -> str | None:
