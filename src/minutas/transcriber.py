@@ -79,9 +79,9 @@ class TranscriberError(Exception):
     """Its message is the one line a person acts on."""
 
 
-# The worker says the same of the transcriber when the limit kills it instead.
 # Each speaker's voice, as pyannote's embedding of it: by its label, then by its key.
 Voices = dict[str, list[float]]
+# The worker says the same of the transcriber when the limit kills it instead.
 DIARIZATION_KILLED = "Speaker detection ran out of its memory limit"
 
 
@@ -220,10 +220,6 @@ def write_json(file: Path, written: object) -> None:
         tmp.flush()
         os.fsync(tmp.fileno())
     Path(tmp.name).replace(file)
-
-
-def write_transcript(folder: Path, transcript: Sequence[Segment]) -> None:
-    write_json(folder / "transcript.json", transcript)
 
 
 def find_speech(track: Path) -> list[tuple[int, int]]:
@@ -413,7 +409,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stderr.write(f"{error}\n")
         return 1
     write_json(args.folder / "voices.json", voices)
-    write_transcript(args.folder, transcript)
+    write_json(args.folder / "transcript.json", transcript)
     return 0
 
 

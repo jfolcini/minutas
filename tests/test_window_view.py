@@ -589,7 +589,11 @@ VOICE = st.lists(st.floats(min_value=-1, max_value=1), min_size=3, max_size=3).f
 @given(
     VOICE,
     st.floats(min_value=1e-3, max_value=1e3),
-    st.lists(st.tuples(st.text().filter(lambda name: name != "Ana Díaz"), VOICE)),
+    # One voice a name: two of one name could cancel out into no direction, as real ones never do.
+    st.lists(
+        st.tuples(st.text().filter(lambda name: name != "Ana Díaz"), VOICE),
+        unique_by=lambda pair: pair[0],
+    ),
 )
 def test_a_voice_named_once_sounds_like_that_name_however_loud_or_whoever_else_is_named(
     voice: list[float], loudness: float, others: list[tuple[str, list[float]]]

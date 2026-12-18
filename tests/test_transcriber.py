@@ -34,7 +34,7 @@ from minutas.transcriber import (
     model_file,
     number_speakers,
     segments,
-    write_transcript,
+    write_json,
 )
 
 SECOND = SAMPLE_RATE
@@ -413,7 +413,7 @@ SAID_AS_WRITTEN = """[
 def test_transcript_replaces_the_old_one_and_leaves_nothing_else(tmp_path: Path) -> None:
     (tmp_path / "transcript.json").write_text("[]\n", encoding="utf-8")
 
-    write_transcript(tmp_path, SAID)
+    write_json(tmp_path / "transcript.json", SAID)
 
     assert (tmp_path / "transcript.json").read_text(encoding="utf-8") == SAID_AS_WRITTEN
     assert [path.name for path in tmp_path.iterdir()] == ["transcript.json"]
@@ -434,7 +434,7 @@ def test_transcript_arrives_whole_by_a_rename_inside_the_folder(
 
     monkeypatch.setattr(Path, "replace", watched)
 
-    write_transcript(tmp_path, SAID)
+    write_json(tmp_path / "transcript.json", SAID)
 
     assert renames == [(tmp_path, SAID_AS_WRITTEN, "transcript.json", "[]\n")]
 
