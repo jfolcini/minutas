@@ -1870,8 +1870,9 @@ class HistoryWindow(Adw.ApplicationWindow):
         link = None if target is None else target.link
         settings.set_gitlab_link(link)
         row.set_text(link or "")
-        # The login shown is the server's of the link.
-        self.ask_glab(None, dialog)
+        # The login shown is the server's of the link, unless the Settings closed with it.
+        if dialog.get_mapped():
+            self.ask_glab(None, dialog)
 
     def gitlab_token_pasted(self, pasted: Adw.PasswordEntryRow) -> None:
         text = pasted.get_text()

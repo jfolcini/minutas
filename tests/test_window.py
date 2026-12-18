@@ -4361,7 +4361,6 @@ def test_every_row_typed_but_not_applied_is_saved_when_the_settings_close(
 ) -> None:
     dialog = open_settings(history())
     dialog.summarizer.set_selected(2)
-    agaric_settings.will("gitlab", "", f"{GLAB_LOGGED_IN}\n", command="gitlab")
 
     dialog.server.set_text(" http://gpu-box:8000/v1 ")
     dialog.local_model.set_text(" qwen3:8b ")
@@ -4375,6 +4374,8 @@ def test_every_row_typed_but_not_applied_is_saved_when_the_settings_close(
         settings.gitlab_link(),
         settings.github_link(),
     ) == ("http://gpu-box:8000/v1", "qwen3:8b", ISSUE_LINK, GITHUB_ISSUE)
+    # Asked only as the Settings opened: none is left to show the login.
+    assert agaric_settings.given("gitlab") == [[["settings", "gitlab"], ""]]
 
 
 def test_rows_refused_as_typed_are_named_on_the_window_when_the_settings_close(
