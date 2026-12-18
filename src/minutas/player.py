@@ -7,7 +7,7 @@ were given, with None at the end, else what went wrong.
 
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import cast
+from typing import cast, override
 
 import gi
 
@@ -57,6 +57,21 @@ class Player(Pipeline):
     def __init__(self, tracks: Sequence[Path], ended: Ended) -> None:
         super().__init__(agaric.mixed([str(track) for track in tracks], [*AT_SPEED, *SINK]), ended)
         self.speed = 1.0
+        # Where play_from() starts, until the pipeline can seek there.
+        self.starting_at: float | None = None
+
+    @override
+    def heard(self, _bus: Gst.Bus, message: Gst.Message) -> bool:
+        # A pipeline seeks only once it has read the start of its files: before, a seek is lost.
+        if message.type == Gst.MessageType.ASYNC_DONE and self.starting_at is not None:
+            self.seek(self.starting_at)
+            self.starting_at = None
+            self.play()
+        return super().heard(_bus, message)
+
+    def play_from(self, seconds: float) -> None:
+        self.starting_at = seconds
+        self.pause()
 
     def play(self) -> None:
         self.pipeline.set_state(Gst.State.PLAYING)

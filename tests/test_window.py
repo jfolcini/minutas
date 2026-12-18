@@ -595,6 +595,10 @@ class FakePlayer(player.Player):
         self.desktop.told.append("pause")
 
     @override
+    def play_from(self, seconds: float) -> None:
+        self.desktop.told.append(("play from", seconds))
+
+    @override
     def seek(self, seconds: float) -> None:
         self.desktop.told.append(("seek", seconds))
 
@@ -1382,6 +1386,65 @@ def test_play_puts_a_player_for_the_track_in_its_row(
     # Expanded again it is the same lines, not a second set.
     expand(shown)
     assert lines(row) == expanded_to
+
+
+def test_a_speakers_play_plays_their_longest_turn_in_the_call_player_and_pauses_after_it(
+    history: Callable[[], window.HistoryWindow], desktop_calls: Desktop
+) -> None:
+    transcribed()
+    # Speaker 1's second turn is their longest: it runs past a sample, which stops 10 s in.
+    transcribe([*SAID, store.Segment(start=20.0, end=45.0, speaker="Speaker 1", text="Bueno.")])
+    shown = history()
+    expand(shown)
+    details = shown.details[FIRST]
+    call = details.tracks["call.opus"]
+    desktop_calls.position = (20.0, 1834.0)
+
+    press(details.speakers["Speaker 1"], "Play")
+
+    assert desktop_calls.played == [(str(store.recording_dir(FIRST) / "call.opus"),)]
+    assert desktop_calls.told == [("play from", 20.0)]
+    assert call.player.get_visible() is True
+    # Short of the sample's end it plays on; at its end it pauses, to go on from there if asked.
+    desktop_calls.position = (29.5, 1834.0)
+    wait_until(lambda: call.time.get_label() == "0:29 / 30:34")
+    assert desktop_calls.told == [("play from", 20.0)]
+    desktop_calls.position = (30.25, 1834.0)
+    wait_until(lambda: desktop_calls.told[-1] == "pause")
+    by_tooltip(call.row, "Play").emit("clicked")
+    desktop_calls.position = (31.0, 1834.0)
+    wait_until(lambda: call.time.get_label() == "0:31 / 30:34")
+    assert desktop_calls.told == [("play from", 20.0), "pause", "play"]
+
+
+def test_a_speakers_sample_moved_elsewhere_plays_on(
+    history: Callable[[], window.HistoryWindow], desktop_calls: Desktop
+) -> None:
+    transcribed()
+    shown = history()
+    expand(shown)
+    details = shown.details[FIRST]
+    call = details.tracks["call.opus"]
+
+    press(details.speakers["Speaker 1"], "Play")
+    assert call.position.emit("change-value", Gtk.ScrollType.JUMP, 300.0) is False
+    desktop_calls.position = (301.0, 1834.0)
+
+    wait_until(lambda: call.time.get_label() == "5:01 / 30:34")
+    assert desktop_calls.told == [("play from", 4.0), ("seek", 300.0)]
+
+
+def test_without_the_call_track_a_speaker_has_no_sample_to_play(
+    history: Callable[[], window.HistoryWindow],
+) -> None:
+    transcribed()
+    for name in store.TRACKS:
+        (store.recording_dir(FIRST) / name).unlink()
+    shown = history()
+    expand(shown)
+
+    speakers = shown.details[FIRST].speakers.values()
+    assert [buttons(row)["Play"].get_sensitive() for row in speakers] == [False, False]
 
 
 def test_a_track_title_wraps_only_between_words(

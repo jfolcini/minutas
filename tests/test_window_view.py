@@ -505,6 +505,58 @@ def test_a_clock_says_the_whole_seconds_gone(seconds: float) -> None:
     assert minutes < 60 or not hours
 
 
+def said(speaker: str, start: float, end: float) -> store.Segment:
+    return store.Segment(start=start, end=end, speaker=speaker, text="Sí.")
+
+
+def test_a_speakers_sample_is_the_start_of_their_longest_turn() -> None:
+    segments = [
+        said("Speaker 1", 2.0, 6.0),
+        # Longer, but someone else's.
+        said("Speaker 2", 7.0, 40.0),
+        said("Me", 41.0, 70.0),
+        said("Speaker 1", 71.0, 78.5),
+        said("Speaker 1", 80.0, 83.0),
+        said("Speaker 2", 90.0, 95.0),
+    ]
+
+    assert window_view.sample(segments, "Speaker 1") == (71.0, 78.5)
+    # A turn longer than a sample is heard for its first ten seconds.
+    assert window_view.sample(segments, "Speaker 2") == (7.0, 17.0)
+
+
+def test_a_speaker_never_heard_has_no_sample() -> None:
+    with pytest.raises(ValueError, match="empty"):
+        window_view.sample([said("Speaker 1", 2.0, 6.0)], "Speaker 2")
+
+
+@given(
+    st.lists(
+        st.tuples(
+            st.sampled_from(["Speaker 1", "Speaker 2"]),
+            st.floats(min_value=0, max_value=3600),
+            st.floats(min_value=0, max_value=60),
+        ),
+        min_size=1,
+    ).filter(lambda turns: any(speaker == "Speaker 1" for speaker, _, _ in turns))
+)
+def test_a_sample_is_heard_from_a_turn_none_of_theirs_outlasts(
+    turns: list[tuple[str, float, float]],
+) -> None:
+    segments = [said(speaker, start, start + length) for speaker, start, length in turns]
+    theirs = [segment for segment in segments if segment["speaker"] == "Speaker 1"]
+
+    start, end = window_view.sample(segments, "Speaker 1")
+
+    longest = max(segment["end"] - segment["start"] for segment in theirs)
+    assert any(
+        segment["start"] == start
+        and segment["end"] - segment["start"] == longest
+        and end == min(segment["end"], start + window_view.SAMPLE_SECONDS)
+        for segment in theirs
+    )
+
+
 @pytest.mark.parametrize("status", ["queued", "running"])
 def test_the_audio_stays_while_it_is_being_transcribed(status: str) -> None:
     view = shown([run("transcribe", status)])
