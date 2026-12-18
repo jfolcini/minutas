@@ -278,7 +278,8 @@ def send(
                 note = agaric.AUDIO_LEFT_OUT
     summary = (folder / store.SUMMARY).read_text(encoding="utf-8").strip()
     links = [uploads[what] for what in sending if what in uploads]
-    body = "\n\n".join([summary, *links]) + "\n"
+    # Above the summary: GitLab folds a long description behind Read more.
+    body = "\n\n".join([*links, summary]) + "\n"
     # --raw-field, never --field: --field reads the file that a value starting with @ names.
     if target.issue is None:
         recording = store.load_recording(recording_id)

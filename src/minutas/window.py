@@ -74,6 +74,7 @@ ASK_LINK = "Paste an issue link to comment on it, or a project link to open a ne
 NOT_A_LINK = "Not a GitLab issue or project link"
 ASK_GITHUB_LINK = "Paste an issue link to comment on it, or a repository link to open a new issue"
 NOT_A_GITHUB_LINK = "Not a GitHub issue or repository link"
+NOT_SAVED = "Not saved, as typed it can't be used: {rows}"
 GIST_NOTE = (
     "The transcript goes to a secret gist, which anyone with its link can read. GitHub takes no "
     "audio, so it is left out."
@@ -393,6 +394,7 @@ class SettingsDialog(Adw.PreferencesDialog):
         self.save_limits.connect("clicked", window.save_audio_limits)
         self.audio.add(self.save_limits)
         self.connect("close-attempt", window.settings_closing)
+        self.connect("closed", window.settings_closed)
 
         self.top_bar = self.top_bar_group(window)
 
@@ -414,6 +416,17 @@ class SettingsDialog(Adw.PreferencesDialog):
 
     def chosen_limits(self) -> tuple[int | None, int | None]:
         return chosen_limit(*self.age), chosen_limit(*self.size)
+
+    def typed_rows(self) -> list[Adw.EntryRow]:
+        """The rows whose text differs from what is saved: typed, and not applied or refused."""
+        rows = (
+            (self.my_name, settings.my_name()),
+            (self.server, settings.local_server()),
+            (self.local_model, settings.local_model()),
+            (self.gitlab_link, settings.gitlab_link()),
+            (self.github_link, settings.github_link()),
+        )
+        return [row for row, saved in rows if row.get_text().strip() != (saved or "")]
 
     def show_unsaved_limits(self) -> None:
         """Offers Save while the limits shown are not the saved ones, and asks before closing
@@ -1671,6 +1684,16 @@ class HistoryWindow(Adw.ApplicationWindow):
         question.set_response_appearance("save", Adw.ResponseAppearance.SUGGESTED)
         question.choose(dialog, None, self.closing_chosen, dialog)
 
+    def settings_closed(self, dialog: SettingsDialog) -> None:
+        """Applies what was typed into a row but never applied: closing doesn't drop it. What a
+        row refuses is said on the window, as the Settings that would say why are gone."""
+        for row in dialog.typed_rows():
+            row.emit("apply")
+        refused = ", ".join(row.get_title() for row in dialog.typed_rows())
+        if refused:
+            said = NOT_SAVED.format(rows=refused)
+            self.toasts.add_toast(Adw.Toast(title=said, use_markup=False))
+
     def closing_chosen(
         self, question: Adw.AlertDialog, result: Gio.AsyncResult, dialog: SettingsDialog
     ) -> None:
@@ -1847,8 +1870,9 @@ class HistoryWindow(Adw.ApplicationWindow):
         link = None if target is None else target.link
         settings.set_gitlab_link(link)
         row.set_text(link or "")
-        # The login shown is the server's of the link.
-        self.ask_glab(None, dialog)
+        # The login shown is the server's of the link, unless the Settings closed with it.
+        if dialog.get_mapped():
+            self.ask_glab(None, dialog)
 
     def gitlab_token_pasted(self, pasted: Adw.PasswordEntryRow) -> None:
         text = pasted.get_text()
@@ -1967,7 +1991,9 @@ class HistoryWindow(Adw.ApplicationWindow):
         if typed and target is None:
             dialog.github.set_description(NOT_A_GITHUB_LINK)
             return
-        settings.set_github_link(None if target is None else target.link)
+        link = None if target is None else target.link
+        settings.set_github_link(link)
+        entry.set_text(link or "")
         dialog.github.set_description(GITHUB_LINK_NOTE)
 
     def list_presets(self, presets: Gtk.MenuButton, recording_id: str) -> None:

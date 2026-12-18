@@ -177,7 +177,7 @@ def log_text(recording_id: str, name: str = "run-0.log") -> str:
 
 
 def body(*links: str) -> str:
-    return "\n\n".join([SUMMARY.strip(), *links]) + "\n"
+    return "\n\n".join([*links, SUMMARY.strip()]) + "\n"
 
 
 def test_an_issue_link_gets_the_summary_as_a_comment_linking_the_uploads(
