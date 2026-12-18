@@ -606,6 +606,18 @@ def test_a_voice_named_once_sounds_like_that_name_however_loud_or_whoever_else_i
     assert heard_as in {"Ana Díaz", *(name for name, _ in others)}
 
 
+@given(st.lists(st.tuples(st.sampled_from(["Ana Díaz", "Caro Paz", "Eva Sosa"]), VOICE)))
+def test_every_two_named_voices_are_compared_once_as_one_person_or_two(
+    named: list[tuple[str, list[float]]],
+) -> None:
+    same, different = window_view.voice_likeness(named)
+
+    pairs = [(a, b) for i, (a, _) in enumerate(named) for b, _ in named[i + 1 :]]
+    assert len(same) == sum(1 for a, b in pairs if a == b)
+    assert len(different) == len(pairs) - len(same)
+    assert all(-1.000001 <= alike <= 1.000001 for alike in [*same, *different])
+
+
 @pytest.mark.parametrize("status", ["queued", "running"])
 def test_the_audio_stays_while_it_is_being_transcribed(status: str) -> None:
     view = shown([run("transcribe", status)])

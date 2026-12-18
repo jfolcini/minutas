@@ -359,3 +359,18 @@ def test_a_track_plays_from_a_place_asked_before_it_has_started(
     assert buffers[0][0] == pytest.approx(1.5, abs=SLACK_SECONDS)
     assert len(joined(buffers)) / RATE == pytest.approx(SECONDS - 1.5, abs=SLACK_SECONDS)
     assert ended == [None]
+
+
+def test_paused_before_it_reaches_the_place_asked_it_waits_there(
+    tracks: tuple[Path, Path],
+) -> None:
+    _, call = tracks
+    playing = player.Player([call], [].append)
+
+    playing.play_from(1.5)
+    playing.pause()
+    until(lambda: playing.starting_at is None)
+    prerolled(playing)
+
+    assert playing.pipeline.get_state(0)[1] == Gst.State.PAUSED
+    assert playing.position()[0] == pytest.approx(1.5, abs=SLACK_SECONDS)

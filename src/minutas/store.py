@@ -63,6 +63,9 @@ class Recording(TypedDict):
     # The name of each speaker on the call, by the transcriber's key for it ("Speaker 1"),
     # which is also its name until a person gives it one.
     speakers: NotRequired[dict[str, str]]
+    # The voice each speaker had in VOICES when a person named them, by the same key: Run again
+    # can number the call's speakers anew, and the name must stay with the voice it was given for.
+    voices: NotRequired[dict[str, list[float]]]
     # When the pause it is in began; there only while it is paused.
     paused_at: NotRequired[str]
     # How long its ended pauses lasted, all together.
@@ -519,6 +522,17 @@ def load_voices(recording_id: str) -> dict[str, list[float]]:
     return VOICE_MAP.validate_json(file.read_text(encoding="utf-8"))
 
 
+def named_voices(recording: Recording) -> list[tuple[str, list[float]]]:
+    """Each name a person gave one of the call's speakers, with the voice it was given for,
+    where that was kept."""
+    voices = recording.get("voices", {})
+    return [
+        (name, voices[key])
+        for key, name in recording.get("speakers", {}).items()
+        if name != key and key in voices
+    ]
+
+
 def save_speakers(recording: Recording, segments: list[Segment], speakers: dict[str, str]) -> None:
     """Keeps the speakers' names and writes the transcript under them; inside the lock."""
     recording["speakers"] = speakers
@@ -555,6 +569,11 @@ def set_speaker_name(recording_id: str, speaker: str, name: str) -> None:
     with lock():
         recording = load_recording(recording_id)
         speakers = {**recording.get("speakers", {}), speaker: name}
+        voices = {**recording.get("voices", {})}
+        voices.pop(speaker, None)
+        if speaker in (heard := load_voices(recording_id)):
+            voices[speaker] = heard[speaker]
+        recording["voices"] = voices
         save_speakers(recording, load_segments(recording_id), speakers)
 
 

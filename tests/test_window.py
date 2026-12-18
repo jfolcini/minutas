@@ -1062,9 +1062,9 @@ def test_a_speaker_who_sounds_like_someone_named_before_is_offered_their_name_fi
 ) -> None:
     older = recording(started=START - timedelta(days=7))
     transcribe(SAID, older)
+    voices(older, Speaker_1=[1.0, 0.0], Speaker_2=[0.0, 1.0])
     store.set_speaker_name(older, "Speaker 1", "Caro Paz")
     store.set_speaker_name(older, "Speaker 2", "Eva Sosa")
-    voices(older, Speaker_1=[1.0, 0.0], Speaker_2=[0.0, 1.0])
     transcribed()
     voices(FIRST, Speaker_1=[0.1, 0.9], Speaker_2=[-1.0, 0.0])
     shown = history()
@@ -1083,9 +1083,9 @@ def test_a_voice_is_heard_as_no_one_but_a_named_speaker_whose_voice_was_kept(
     older = recording(started=START - timedelta(days=7))
     transcribe(SAID, older)
     store.set_speaker_name(older, "Speaker 1", "Caro Paz")
-    # Caro's voice wasn't kept, as in a recording transcribed before voices were; the one kept
-    # is of a speaker nobody named.
-    voices(older, Speaker_2=[1.0, 0.0])
+    # Caro was named before any voice was kept, as in a recording transcribed before voices
+    # were; the voice kept since is of a speaker nobody named.
+    voices(older, Speaker_1=[1.0, 0.0], Speaker_2=[1.0, 0.0])
     transcribed()
     voices(FIRST, Speaker_1=[1.0, 0.0])
     shown = history()
@@ -1093,6 +1093,24 @@ def test_a_voice_is_heard_as_no_one_but_a_named_speaker_whose_voice_was_kept(
 
     assert hints(shown, pickers(row)["Speaker 1"]) == []
     assert choices(shown, pickers(row)["Speaker 1"]) == [*ATTENDEES, "Caro Paz"]
+
+
+def test_a_name_keeps_the_voice_it_was_given_for_when_run_again_numbers_anew(
+    history: Callable[[], window.HistoryWindow],
+) -> None:
+    older = recording(started=START - timedelta(days=7))
+    transcribe(SAID, older)
+    voices(older, Speaker_1=[1.0, 0.0], Speaker_2=[0.0, 1.0])
+    store.set_speaker_name(older, "Speaker 1", "Caro Paz")
+    # Run again hears Caro second this time: Speaker 1, still named Caro, is someone else.
+    transcribe(SAID, older)
+    voices(older, Speaker_1=[0.0, 1.0], Speaker_2=[1.0, 0.0])
+    transcribed()
+    voices(FIRST, Speaker_1=[1.0, 0.0])
+    shown = history()
+    row = expand(shown)
+
+    assert hints(shown, pickers(row)["Speaker 1"]) == ["Sounds like Caro Paz"]
 
 
 @pytest.mark.parametrize("attendee", ATTENDEES)
@@ -1457,7 +1475,7 @@ def test_a_speakers_play_plays_their_longest_turn_in_the_call_player_and_pauses_
     call = details.tracks["call.opus"]
     desktop_calls.position = (20.0, 1834.0)
 
-    press(details.speakers["Speaker 1"], "Play")
+    press(details.speakers["Speaker 1"].row, "Play")
 
     assert desktop_calls.played == [(str(store.recording_dir(FIRST) / "call.opus"),)]
     assert desktop_calls.told == [("play from", 20.0)]
@@ -1483,7 +1501,7 @@ def test_a_speakers_sample_moved_elsewhere_plays_on(
     details = shown.details[FIRST]
     call = details.tracks["call.opus"]
 
-    press(details.speakers["Speaker 1"], "Play")
+    press(details.speakers["Speaker 1"].row, "Play")
     assert call.position.emit("change-value", Gtk.ScrollType.JUMP, 300.0) is False
     desktop_calls.position = (301.0, 1834.0)
 
@@ -1501,7 +1519,7 @@ def test_without_the_call_track_a_speaker_has_no_sample_to_play(
     expand(shown)
 
     speakers = shown.details[FIRST].speakers.values()
-    assert [buttons(row)["Play"].get_sensitive() for row in speakers] == [False, False]
+    assert [controls.play.get_sensitive() for controls in speakers] == [False, False]
 
 
 def test_a_track_title_wraps_only_between_words(
