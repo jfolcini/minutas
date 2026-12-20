@@ -55,14 +55,14 @@ jobs:
             # Dependabot authors as <id>+dependabot[bot]@users.noreply.github.com
             # but signs off as support@github.com.
             if [ "$name" = "dependabot[bot]" ] \
-               && printf '%s' "$email" | grep -qE '^[0-9]+\+dependabot\[bot\]@users\.noreply\.github\.com$'; then
+               && grep -qE '^[0-9]+\+dependabot\[bot\]@users\.noreply\.github\.com$' <<<"$email"; then
               expected_email="support@github.com"
             else
               expected_email="$email"
             fi
-            if printf '%s' "$msg" | grep -iE "^[[:space:]]*signed-off-by:[[:space:]]" | grep -qiF "<${expected_email}>"; then
+            if grep -qiF "<${expected_email}>" < <(grep -iE "^[[:space:]]*signed-off-by:[[:space:]]" <<<"$msg"); then
               echo "| ${label} | ${name} <${email}> | ✓ signed off |" >> "$GITHUB_STEP_SUMMARY"
-            elif printf '%s' "$msg" | grep -qiE "^[[:space:]]*signed-off-by:[[:space:]]"; then
+            elif grep -qiE "^[[:space:]]*signed-off-by:[[:space:]]" <<<"$msg"; then
               echo "::error::${sha}: Signed-off-by present but its email does not match the author ${email}. Re-sign with \`git commit --amend -s --no-edit\` (or \`git rebase --signoff <base>\` for older commits) and force-push."
               echo "| ${label} | ${name} <${email}> | ✗ email mismatch on Signed-off-by |" >> "$GITHUB_STEP_SUMMARY"
               fail=1
