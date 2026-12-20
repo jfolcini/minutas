@@ -106,4 +106,4 @@ Add a hook or a custom check only when the defect has occurred, nothing already 
 
 ## Releases
 
-Maintainer only. Never push a release tag on the maintainer's behalf.
+A release bumps the version in its own PR. Once that merges, tag its commit `vX.Y.Z` and publish a GitHub release with notes. An agent does this only when the maintainer asks for that release.
