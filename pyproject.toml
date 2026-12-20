@@ -20,7 +20,8 @@ speech = [
     "pyannote-audio>=4",
     "silero-vad>=6.2.3",
     "soundfile>=0.14.0",
-    "torch>=2.15.0",
+    # silero-vad 6.3 loads its model with torch.jit.load, which torch 2.16 removed.
+    "torch>=2.15.0,<2.16",
     "transformers>=5.27.0",
 ]
 
@@ -68,8 +69,9 @@ build-backend = "uv_build"
 [tool.uv]
 required-version = ">=0.11.32"
 # pyannote brings these in; naming them here is what makes [tool.uv.sources] take their CPU
-# builds from the PyTorch index along with torch.
-constraint-dependencies = ["torchaudio>=2.11.1", "torchcodec>=0.17.0"]
+# builds from the PyTorch index along with torch. Each torchcodec release is built for one torch
+# release, and 0.17 is torch 2.15's.
+constraint-dependencies = ["torchaudio>=2.11.1", "torchcodec>=0.17.0,<0.18"]
 # pygobject-stubs depends on PyGObject, which builds only against GTK's development headers; the
 # window runs on Ubuntu's own (python3-gi), and so do its tests (tests/conftest.py).
 exclude-dependencies = ["pygobject"]
