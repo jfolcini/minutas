@@ -66,13 +66,18 @@ class Player(Pipeline):
     def heard(self, _bus: Gst.Bus, message: Gst.Message) -> bool:
         # A pipeline seeks only once it has read the start of its files: before, a seek is lost.
         if message.type == Gst.MessageType.ASYNC_DONE and self.starting_at is not None:
-            self.seek(self.starting_at)
+            # It knows how long it lasts by now.
+            at = (
+                self.starting_at if self.starting_at >= 0 else self.position()[1] + self.starting_at
+            )
+            self.seek(at)
             self.starting_at = None
             if not self.held:
                 self.play()
         return super().heard(_bus, message)
 
     def play_from(self, seconds: float) -> None:
+        """seconds: into the recording; a negative one, before its end."""
         self.starting_at = seconds
         self.pipeline.set_state(Gst.State.PAUSED)
 

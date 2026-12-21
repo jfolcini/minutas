@@ -137,8 +137,8 @@ ASKING_DEVIN = "Asking Devin for the models your account can use…"
 BUILT_IN_SKILL = "Built-in: meeting notes"
 SILENCE_NOTE = (
     "The top bar says when neither your microphone nor the computer's audio has been heard for "
-    "that long, in case the recording was forgotten; one finished after such a silence has all "
-    "but half a minute of it cut off."
+    "that long, in case the recording was forgotten, and offers to finish it and cut the silence "
+    "off."
 )
 ECHO_CANCEL_NOTE = (
     "Records the microphone with the computer's sound taken out, so a call on speakers isn't "
@@ -839,6 +839,10 @@ class Details:
         self.delete = button("Delete now", window.delete_audio, recording_id)
         self.delete.add_css_class("destructive-action")
         self.files.add_suffix(self.delete)
+        self.silence = text_row("Silence at the end")
+        self.silence.add_suffix(button("Play", window.play_cut, recording_id))
+        self.silence.add_suffix(button("Cut it off", window.cut_silence, recording_id))
+        self.silence.add_suffix(button("Keep it", window.keep_silence, recording_id))
         self.transcribe = ActionControls(
             "Transcribe", "Open transcript", TRANSCRIBE, recording_id, window
         )
@@ -861,6 +865,7 @@ class Details:
         for row in (
             *(controls.row for controls in self.tracks.values()),
             self.files,
+            self.silence,
             self.transcribe.row,
             self.summarize.row,
             self.publish.row,
@@ -900,6 +905,8 @@ class Details:
         self.files.set_subtitle(view.kept_until)
         self.delete.set_sensitive(not view.delete_disabled)
         self.delete.set_tooltip_text(view.delete_disabled or None)
+        self.silence.set_visible(bool(view.silence))
+        self.silence.set_subtitle(view.silence)
         self.transcribe.display(view.transcribe)
         self.list_speakers(view)
         call = next(track for track in view.tracks if track.key == CALL)
@@ -1344,6 +1351,25 @@ class HistoryWindow(Adw.ApplicationWindow):
         start, end = window_view.sample(store.load_segments(recording_id), speaker)
         self.play(_button, recording_id, CALL, at=start)
         self.details[recording_id].tracks[CALL].pause_at = end
+
+    def play_cut(self, _button: Gtk.Button, recording_id: str) -> None:
+        """Plays, in the mix's player, what Cut it off would take."""
+        cut = window_view.cut_seconds(store.load_recording(recording_id))
+        self.play(_button, recording_id, MIXED, at=float(-cut))
+
+    def cut_silence(self, _button: Gtk.Button, recording_id: str) -> None:
+        self.settle_silence(recording_id, cut=True)
+
+    def keep_silence(self, _button: Gtk.Button, recording_id: str) -> None:
+        self.settle_silence(recording_id, cut=False)
+
+    def settle_silence(self, recording_id: str, *, cut: bool) -> None:
+        # The player lets go of the tracks a cut replaces.
+        self.stop_playing()
+        store.settle_silence(recording_id, cut=cut)
+        # A worker that does not start leaves a failed run, which says why.
+        with contextlib.suppress(worker.WorkerError):
+            worker.queue(recording_id, now())
 
     def stop_playing(self) -> None:
         for details in self.details.values():

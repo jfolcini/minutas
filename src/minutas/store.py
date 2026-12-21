@@ -21,6 +21,9 @@ from minutas import settings
 from minutas.atomic import write_json, write_text
 
 RECORDING_ID_FORMAT = "%Y-%m-%dT%H-%M-%S"
+# Of the silence a recording ended in, what Cut it off leaves on the tracks: a word or two can
+# fall short of being heard.
+KEPT_SILENCE_SECONDS = 30
 TRACKS = ("mic.opus", "call.opus")
 # What each track records after Continue, until the transcription worker joins it onto the track:
 # never a track itself, so nothing plays, sizes or publishes it.
@@ -78,9 +81,13 @@ class Recording(TypedDict):
     # silence reminder; there only until either is heard again, it pauses or it stops.
     silent_since: NotRequired[str]
     # How many whole seconds of its audio hold the silence it was in when it stopped, when
-    # silent_since was there then: the forgotten end the worker cuts before it transcribes.
-    # There until it is cut or the recording is continued, which puts the silence in the middle.
+    # silent_since was there then: the forgotten end the worker cuts before it transcribes, once
+    # Cut it off says so. There until it is cut or kept, or the recording is continued, which
+    # puts the silence in the middle.
     silent_for: NotRequired[int]
+    # Finish and trim stopped it: its transcription waits for Cut it off or Keep it, after the
+    # silence has been heard.
+    trim_pending: NotRequired[bool]
     # There when echo cancellation was on as it started: whether its mic track is PipeWire's
     # echo-cancelled mic, or the plain one because that did not start.
     echo_cancelled: NotRequired[bool]
@@ -315,6 +322,7 @@ def reopen(recording: Recording, continued: datetime) -> None:
     recording["incomplete"] = False
     recording["continued"] = True
     recording.pop("silent_for", None)
+    recording.pop("trim_pending", None)
     # A discard the Trash refused is over: this stop transcribes it.
     recording.pop("discarded", None)
 
@@ -356,6 +364,30 @@ def mark_ended_silent(recording_id: str, seconds: int) -> None:
     with lock():
         recording = load_recording(recording_id)
         recording["silent_for"] = seconds
+        write_json(recording_dir(recording_id) / "recording.json", recording)
+
+
+def mark_trim_pending(recording_id: str) -> None:
+    with lock():
+        recording = load_recording(recording_id)
+        recording["trim_pending"] = True
+        write_json(recording_dir(recording_id) / "recording.json", recording)
+
+
+def awaits_trim(recording: Recording) -> bool:
+    """Finish and trim stopped it in a silence with more in it than Cut it off keeps, and the
+    silence is neither cut nor kept yet."""
+    silent_for = recording.get("silent_for", 0)
+    return recording.get("trim_pending", False) and silent_for > KEPT_SILENCE_SECONDS
+
+
+def settle_silence(recording_id: str, *, cut: bool) -> None:
+    """The silence it ended in is cut before it is transcribed, or kept."""
+    with lock():
+        recording = load_recording(recording_id)
+        recording.pop("trim_pending", None)
+        if not cut:
+            recording.pop("silent_for", None)
         write_json(recording_dir(recording_id) / "recording.json", recording)
 
 

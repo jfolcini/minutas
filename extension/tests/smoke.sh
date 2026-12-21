@@ -68,7 +68,7 @@ case "\$*" in
     read -r id at <"$WORK/active"
     write "{\"version\":1,\"recording\":{\"id\":\"\$id\",\"started_at\":\"\$at\",\"paused_seconds\":2},\"recent\":[]}"
     ;;
-  "record stop")
+  "record stop"|"record stop --trim")
     read -r id at <"$WORK/active"
     write "{\"version\":1,\"recording\":null,\"recent\":[{\"id\":\"\$id\",\"name\":\"Meeting\",\"started_at\":\"\$at\",\"duration_seconds\":7,\"incomplete\":false,\"transcribe\":\"queued\",\"failed\":[]}],\"transcribing\":true}"
     ;;
@@ -340,6 +340,17 @@ stops=$(grep -cxF "record stop" "$WORK/minutas.log")
 ev "${REMINDERS}[0].actions.find(a => a.label === 'Finish').activate()" >/dev/null
 expect "$MENU" '["Record","---","Meeting · '
 check "the reminder's Finish ran minutas record stop" test "$(grep -cxF "record stop" "$WORK/minutas.log")" -eq $((stops + 1))
+expect "$REMINDERS.length" "'0'"
+
+echo "== the reminder's Finish and trim finishes it, then opens it to hear the silence"
+click Record
+expect "$MENU" "[\"Pause\",$RECORDING_ITEMS"
+read -r id at <"$WORK/active"
+write_status "{\"version\":1,\"recording\":{\"id\":\"$id\",\"started_at\":\"$at\",\"silent_since\":\"$(date --iso-8601=seconds --date='10 minutes ago')\"},\"recent\":[]}"
+expect "$REMINDERS.length" "'1'"
+ev "${REMINDERS}[0].actions.find(a => a.label === 'Finish and trim…').activate()" >/dev/null
+expect_ran "record stop --trim"
+expect_ran "history --recording $id"
 expect "$REMINDERS.length" "'0'"
 
 echo "== the recorder dies"

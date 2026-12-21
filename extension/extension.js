@@ -176,12 +176,15 @@ export default class MinutasExtension extends Extension {
             // CRITICAL shows through Do Not Disturb, often still on from the meeting that was
             // forgotten, and stays up until dismissed.
             if (reminder) {
-                this._notify(
+                const notification = this._notify(
                     reminder.title,
                     reminder.body,
                     null,
                     MessageTray.Urgency.CRITICAL
-                ).addAction('Finish', () => this._finish());
+                );
+                notification.addAction('Finish', () => this._finish());
+                const recordingId = status.recording.id;
+                notification.addAction('Finish and trim…', () => this._finishAndTrim(recordingId));
             }
             this._status = status;
             this._render();
@@ -277,6 +280,14 @@ export default class MinutasExtension extends Extension {
 
     _finish() {
         this._run(['record', 'stop'], "Couldn't finish the recording");
+    }
+
+    // The transcription waits while the silence is heard, in the Recordings window, and then cut
+    // off or kept.
+    _finishAndTrim(recordingId) {
+        this._run(['record', 'stop', '--trim'], "Couldn't finish the recording", () =>
+            this._openHistory(recordingId)
+        );
     }
 
     _togglePause() {
