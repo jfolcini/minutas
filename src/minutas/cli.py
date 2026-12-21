@@ -340,6 +340,9 @@ def transcribe(args: argparse.Namespace) -> int:
         return cancel_transcription(args.recording_id)
     if not store.holds_audio(args.recording_id):
         return fail(f"The tracks of {args.recording_id} are gone.")
+    # Transcribed without Cut it off, it keeps its silence, and waits for no trim.
+    if store.awaits_trim(store.load_recording(args.recording_id)):
+        store.settle_silence(args.recording_id, cut=False)
     return queue_transcription(args.recording_id)
 
 

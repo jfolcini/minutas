@@ -864,6 +864,28 @@ def test_transcribe_queues_a_run_for_a_recording(
     assert recent_transcribe() == [("queued", [])]
 
 
+@pytest.mark.parametrize(
+    ("pending", "silent_for"), [(True, None), (False, 600)], ids=["awaiting a trim", "cut"]
+)
+@pytest.mark.usefixtures("fake_worker")
+def test_transcribe_keeps_a_silence_still_awaiting_a_trim_and_cuts_one_cut_it_off_chose(
+    pending: bool,  # noqa: FBT001 - a parameter of the test
+    silent_for: int | None,
+) -> None:
+    recording_id = with_audio(store.create_recording(START)["id"])
+    store.mark_trim_pending(recording_id)
+    store.mark_ended_silent(recording_id, 600)
+    store.mark_stopped(recording_id, START + timedelta(seconds=660), incomplete=False)
+    if not pending:
+        store.settle_silence(recording_id, cut=True)
+
+    assert main(["transcribe", recording_id]) == 0
+
+    recording = store.load_recording(recording_id)
+    assert (recording.get("trim_pending"), recording.get("silent_for")) == (None, silent_for)
+    assert [run["status"] for run in store.load_runs(recording_id)] == ["queued"]
+
+
 @pytest.mark.parametrize("recording_id", ["2026-11-18T13-05-43", ".."])
 def test_transcribe_refuses_an_unknown_recording(
     fake_worker: FakeWorker, capsys: pytest.CaptureFixture[str], recording_id: str

@@ -1354,7 +1354,8 @@ class HistoryWindow(Adw.ApplicationWindow):
 
     def play_cut(self, _button: Gtk.Button, recording_id: str) -> None:
         """Plays, in the mix's player, what Cut it off would take."""
-        cut = window_view.cut_seconds(store.load_recording(recording_id))
+        silent_for = store.load_recording(recording_id).get("silent_for", 0)
+        cut = silent_for - store.KEPT_SILENCE_SECONDS
         self.play(_button, recording_id, MIXED, at=float(-cut))
 
     def cut_silence(self, _button: Gtk.Button, recording_id: str) -> None:

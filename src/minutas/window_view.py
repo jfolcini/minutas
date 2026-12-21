@@ -215,11 +215,6 @@ def clock(seconds: float) -> str:
     return f"{hours}:{minutes:02}:{whole:02}" if hours else f"{minutes}:{whole:02}"
 
 
-def cut_seconds(recording: store.Recording) -> int:
-    """How much of the silence it ended in Cut it off takes."""
-    return recording.get("silent_for", 0) - store.KEPT_SILENCE_SECONDS
-
-
 def silence(recording: store.Recording) -> str:
     silent = clock(float(recording.get("silent_for", 0)))
     return (
