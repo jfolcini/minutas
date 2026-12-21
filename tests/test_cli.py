@@ -682,6 +682,51 @@ def test_record_stopped_queues_a_transcription_of_what_was_captured(
     assert recent_transcribe() == [("queued", [])]
 
 
+def test_record_stop_with_trim_holds_the_transcription_of_a_recording_that_ended_silent(
+    fake_recorder: FakeRecorder, fake_worker: FakeWorker, fake_calendar: FakeCalendar
+) -> None:
+    recording_id = with_audio(store.create_recording(START)["id"])
+    fake_calendar.event = WEEKLY_SYNC
+    fake_recorder.running = True
+
+    def recorder_stops() -> None:
+        store.mark_ended_silent(recording_id, 600)
+        main(["record", "stopped", recording_id])
+
+    fake_recorder.on_stop = recorder_stops
+
+    assert main(["record", "stop", "--trim"]) == 0
+
+    recording = store.load_recording(recording_id)
+    assert (recording.get("trim_pending"), recording.get("silent_for")) == (True, 600)
+    assert store.load_runs(recording_id) == []
+    assert fake_worker.starts == 0
+    recent = read_status()["recent"]
+    assert isinstance(recent, list)
+    assert [(entry["name"], entry["transcribe"]) for entry in recent] == [("Weekly sync", None)]
+
+
+@pytest.mark.parametrize(("trim", "silent_for"), [([], 600), (["--trim"], 30)])
+def test_record_stop_transcribes_at_once_with_every_silence_kept_unless_trim_has_one_to_cut(
+    fake_recorder: FakeRecorder, fake_worker: FakeWorker, trim: list[str], silent_for: int
+) -> None:
+    recording_id = with_audio(store.create_recording(START)["id"])
+    fake_recorder.running = True
+
+    def recorder_stops() -> None:
+        store.mark_ended_silent(recording_id, silent_for)
+        main(["record", "stopped", recording_id])
+
+    fake_recorder.on_stop = recorder_stops
+
+    assert main(["record", "stop", *trim]) == 0
+
+    recording = store.load_recording(recording_id)
+    assert ("trim_pending" in recording, "silent_for" in recording) == (False, False)
+    assert [run["status"] for run in store.load_runs(recording_id)] == ["queued"]
+    assert fake_worker.starts == 1
+
+
 def test_record_stopped_looks_up_and_queues_nothing_for_a_discarded_recording(
     fake_worker: FakeWorker, fake_calendar: FakeCalendar, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -817,6 +862,28 @@ def test_transcribe_queues_a_run_for_a_recording(
     assert store.load_runs(recording_id) == [queued("2026-11-18T14:05:42+00:00")]
     assert fake_worker.starts == 1
     assert recent_transcribe() == [("queued", [])]
+
+
+@pytest.mark.parametrize(
+    ("pending", "silent_for"), [(True, None), (False, 600)], ids=["awaiting a trim", "cut"]
+)
+@pytest.mark.usefixtures("fake_worker")
+def test_transcribe_keeps_a_silence_still_awaiting_a_trim_and_cuts_one_cut_it_off_chose(
+    pending: bool,  # noqa: FBT001 - a parameter of the test
+    silent_for: int | None,
+) -> None:
+    recording_id = with_audio(store.create_recording(START)["id"])
+    store.mark_trim_pending(recording_id)
+    store.mark_ended_silent(recording_id, 600)
+    store.mark_stopped(recording_id, START + timedelta(seconds=660), incomplete=False)
+    if not pending:
+        store.settle_silence(recording_id, cut=True)
+
+    assert main(["transcribe", recording_id]) == 0
+
+    recording = store.load_recording(recording_id)
+    assert (recording.get("trim_pending"), recording.get("silent_for")) == (None, silent_for)
+    assert [run["status"] for run in store.load_runs(recording_id)] == ["queued"]
 
 
 @pytest.mark.parametrize("recording_id", ["2026-11-18T13-05-43", ".."])

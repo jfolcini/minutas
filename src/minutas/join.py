@@ -1,6 +1,6 @@
 """The transcription worker's joiner: in the recording's folder it runs in, joins what each track
 recorded after Continue onto the track, as one Opus stream encoded as the recorder encodes; then
-it cuts the silence a forgotten recording ended in off the tracks.
+it cuts the silence a forgotten recording ended in off the tracks, once Cut it off says so.
 
 Every joined or cut file is written beside its track and checked first: it decodes, and it plays
 for as long as it should. Only then does each take its track's place and the part go, so a join
@@ -27,9 +27,6 @@ TOLERANCE = Gst.SECOND // 10
 # 10 ms of silence at the tracks' 16 kHz, repeated for as long as it takes.
 SILENCE = ["audiotestsrc", "wave=silence", "samplesperbuffer=160"]
 SILENCE_BUFFER = Gst.SECOND // 100
-# Of the silence a recording ended in, what stays on the tracks: a word or two can fall short of
-# being heard.
-KEPT_SILENCE_SECONDS = 30
 # Each track cut short, while the joiner writes and checks it.
 CUT = ("mic.cut.opus", "call.cut.opus")
 
@@ -154,14 +151,20 @@ def join_parts() -> int:
 
 def cut_silence() -> None:
     """Cuts the silence the recording was still in when it stopped off both tracks, all but
-    KEPT_SILENCE_SECONDS of it. One that can't be cut stays, and is cut on the next try."""
+    store.KEPT_SILENCE_SECONDS of it, once Cut it off said so. One that can't be cut stays, and
+    is cut on the next try."""
     recording_id = Path.cwd().name
-    silent_for = store.load_recording(recording_id).get("silent_for")
+    recording = store.load_recording(recording_id)
+    silent_for = recording.get("silent_for")
     # A part kept beside its track holds the recording's end, which the track does not.
-    if silent_for is None or any(store.has_audio(Path(part)) for part in store.PARTS):
+    if (
+        silent_for is None
+        or store.awaits_trim(recording)
+        or any(store.has_audio(Path(part)) for part in store.PARTS)
+    ):
         return
     # The silence lasted the reminder's minute at least, but a laptop asleep captured none of it.
-    seconds = max(0, silent_for - KEPT_SILENCE_SECONDS)
+    seconds = max(0, silent_for - store.KEPT_SILENCE_SECONDS)
     lengths = [length(track) for track in store.TRACKS]
     # The tracks end together, the shorter one first only when a recorder died.
     end = max(lengths) - seconds * Gst.SECOND

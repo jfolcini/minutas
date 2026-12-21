@@ -89,9 +89,12 @@ def nothing_recording() -> int:
     return fail("Nothing is recording.")
 
 
-def record_stop(_: argparse.Namespace) -> int:
+def record_stop(args: argparse.Namespace) -> int:
     if not recorder.is_running():
         return nothing_recording()
+    recording = store.open_recording()
+    if args.trim and recording is not None:
+        store.mark_trim_pending(recording["id"])
     try:
         recorder.stop()
     except recorder.RecorderError as error:
@@ -265,6 +268,12 @@ def record_stopped(args: argparse.Namespace) -> int:
     event = calendar.lookup(started, stopped)
     if event is not None:
         store.set_calendar_event(args.recording_id, event.name, list(event.attendees))
+    if store.awaits_trim(recording):
+        # Its transcription waits for Cut it off or Keep it, in the Recordings window.
+        store.write_status()
+        return 0
+    # Only Cut it off, after Finish and trim, cuts a silence.
+    store.settle_silence(args.recording_id, cut=False)
     # Queuing rewrites status.json, with the event's name.
     return queue_transcription(args.recording_id)
 
@@ -331,6 +340,9 @@ def transcribe(args: argparse.Namespace) -> int:
         return cancel_transcription(args.recording_id)
     if not store.holds_audio(args.recording_id):
         return fail(f"The tracks of {args.recording_id} are gone.")
+    # Transcribed without Cut it off, it keeps its silence, and waits for no trim.
+    if store.awaits_trim(store.load_recording(args.recording_id)):
+        store.settle_silence(args.recording_id, cut=False)
     return queue_transcription(args.recording_id)
 
 
@@ -496,16 +508,7 @@ def add_summarize_arguments(summarize_command: argparse.ArgumentParser) -> None:
     summarize_command.set_defaults(handler=summarize)
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="minutas",
-        description="Record, transcribe and publish work meetings.",
-    )
-    parser.add_argument("--version", action="version", version=f"%(prog)s {version('minutas')}")
-    parser.set_defaults(handler=None)
-    commands = parser.add_subparsers(title="commands")
-
-    record = commands.add_parser("record", help="record a meeting")
+def add_record_commands(record: argparse.ArgumentParser) -> None:
     record_commands = record.add_subparsers(title="commands", required=True)
     for name, handler, does in (
         ("start", record_start, "start recording"),
@@ -515,6 +518,12 @@ def build_parser() -> argparse.ArgumentParser:
         ("discard", record_discard, "stop the recording and move it to the Trash, untranscribed"),
     ):
         record_commands.add_parser(name, help=does).set_defaults(handler=handler)
+    finish = record_commands.choices["stop"]
+    finish.add_argument(
+        "--trim",
+        action="store_true",
+        help="hold the transcription until the silence it ends in is cut or kept",
+    )
     continued = record_commands.add_parser(
         "continue", help="record into a stopped recording again, after a stop by mistake"
     )
@@ -525,6 +534,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     stopped.add_argument("recording_id")
     stopped.set_defaults(handler=record_stopped)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="minutas",
+        description="Record, transcribe and publish work meetings.",
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {version('minutas')}")
+    parser.set_defaults(handler=None)
+    commands = parser.add_subparsers(title="commands")
+
+    add_record_commands(commands.add_parser("record", help="record a meeting"))
 
     for name, does, handler in (
         (

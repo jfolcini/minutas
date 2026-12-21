@@ -59,6 +59,7 @@ NAME_TAKEN = {"name_taken", "rename_taken"}
 STILL_RECORDING = "Still recording"
 CANCEL_TRANSCRIPTION = "Cancel the transcription first"
 NO_AUDIO = "The audio was deleted"
+TRIM_FIRST = "Cut off the silence it ended in, or keep it, first"
 NO_TRANSCRIPT = "Transcribe first"
 NO_SUMMARY = "Summarize first"
 AGARIC_SILENT = "Asking Agaric stopped without saying why"
@@ -143,6 +144,8 @@ class RowView:
     kept_until: str = ""
     # Why Move to Trash refuses; empty when the recording can go.
     trash_disabled: str = ""
+    # What the silence it ended in waits for, after Finish and trim; empty when nothing does.
+    silence: str = ""
 
 
 @dataclass(frozen=True)
@@ -210,6 +213,14 @@ def clock(seconds: float) -> str:
     minutes, whole = divmod(int(seconds), 60)
     hours, minutes = divmod(minutes, 60)
     return f"{hours}:{minutes:02}:{whole:02}" if hours else f"{minutes}:{whole:02}"
+
+
+def silence(recording: store.Recording) -> str:
+    silent = clock(float(recording.get("silent_for", 0)))
+    return (
+        f"Nothing heard for its last {silent}. Cut it off takes all but the first "
+        f"{store.KEPT_SILENCE_SECONDS} seconds of that, then transcribes."
+    )
 
 
 def sample(segments: Iterable[store.Segment], speaker: str) -> tuple[float, float]:
@@ -450,9 +461,10 @@ def row(  # noqa: PLR0913 - each is a separate input to the row; all after track
     no_audio = still_recording or ("" if tracks else NO_AUDIO)
 
     never_transcribed = "Not run yet" if stopped else "Starts when the recording stops"
+    awaits_trim = stopped and store.awaits_trim(recording)
     transcribe = replace(
         last_result(runs, TRANSCRIBE, never_transcribed, "Transcribe", "Run again"),
-        disabled=no_audio,
+        disabled=no_audio or (TRIM_FIRST if awaits_trim else ""),
     )
     transcription = latest(runs, TRANSCRIBE)
     transcribing = None if transcription is None else IN_PROGRESS.get(transcription[1]["status"])
@@ -556,6 +568,7 @@ def row(  # noqa: PLR0913 - each is a separate input to the row; all after track
             for key, name in recording.get("speakers", {}).items()
         ),
         attendees=tuple(recording.get("attendees", [])),
+        silence=silence(recording) if awaits_trim else "",
         summarize=summarize,
         publish=publish,
         publish_gitlab=publish_gitlab,

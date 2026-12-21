@@ -258,7 +258,7 @@ def ended_silent(seconds: int) -> None:
 
 @pytest.fixture
 def kept_silence(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(join, "KEPT_SILENCE_SECONDS", 1)
+    monkeypatch.setattr(store, "KEPT_SILENCE_SECONDS", 1)
 
 
 def seconds_of(audio: int) -> int:
@@ -307,6 +307,18 @@ def test_a_silence_that_holds_less_audio_than_is_kept_is_not_cut() -> None:
     recording = store.load_recording(Path.cwd().name)
     assert "silent_for" not in recording
     assert recording["stopped_at"] == "2026-11-18T13:25:42+00:00"
+
+
+@pytest.mark.usefixtures("kept_silence")
+def test_no_silence_is_cut_before_cut_it_off_says_so() -> None:
+    recorded = {name: record(name, BEFORE, TONE) for name in store.TRACKS}
+    store.mark_trim_pending(Path.cwd().name)
+    ended_silent(4)
+
+    assert join.main() == 0
+
+    assert {name: Path(name).read_bytes() for name in files()} == recorded
+    assert store.load_recording(Path.cwd().name).get("silent_for") == 4
 
 
 @pytest.mark.usefixtures("kept_silence")

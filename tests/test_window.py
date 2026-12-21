@@ -201,7 +201,7 @@ def buttons(root: Gtk.Widget) -> dict[str, Gtk.Button]:
         label: widget
         for widget in descendants(root)
         if isinstance(widget, Gtk.Button)
-        and widget.get_visible()
+        and widget.is_visible()
         and (label := widget.get_label()) is not None
     }
 
@@ -218,11 +218,11 @@ def texts(root: Gtk.Widget) -> list[str]:
 
 
 def lines(row: Gtk.Widget) -> list[tuple[str, str | None]]:
-    """The title and subtitle of the row's own line and of each line it expands to."""
+    """The title and subtitle of the row's own line and of each line it expands to and shows."""
     return [
         (line.get_title(), line.get_subtitle())
         for line in descendants(row)
-        if isinstance(line, Adw.ActionRow)
+        if isinstance(line, Adw.ActionRow) and line.get_visible()
     ]
 
 
@@ -1304,6 +1304,72 @@ def test_retry_queues_a_run_and_the_row_follows_it(
     assert list(buttons(shown.details[FIRST].transcribe.row)) == ["Cancel"]
     assert row.get_subtitle() == f"{SUBTITLE} · Waiting to transcribe"
     assert shown.rows[FIRST].warning.get_visible() is False
+
+
+def awaiting_trim() -> str:
+    """A recording Finish and trim stopped after ten minutes of silence."""
+    recording_id = recording()
+    store.mark_trim_pending(recording_id)
+    store.mark_ended_silent(recording_id, 600)
+    return recording_id
+
+
+def test_a_recording_finished_and_trimmed_plays_what_cut_it_off_takes_before_it_transcribes(
+    history: Callable[[], window.HistoryWindow], desktop_calls: Desktop
+) -> None:
+    awaiting_trim()
+    shown = history()
+    row = expand(shown)
+    details = shown.details[FIRST]
+
+    assert lines(row)[5:7] == [
+        (
+            "Silence at the end",
+            (
+                "Nothing heard for its last 10:00. Cut it off takes all but the first 30 seconds "
+                "of that, then transcribes."
+            ),
+        ),
+        ("Transcribe", "Not run yet"),
+    ]
+    assert list(buttons(details.silence)) == ["Play", "Cut it off", "Keep it"]
+    assert details.transcribe.next_step.get_sensitive() is False
+    assert details.transcribe.next_step.get_tooltip_text() == window_view.TRIM_FIRST
+
+    press(details.silence, "Play")
+
+    folder = store.recording_dir(FIRST)
+    assert desktop_calls.played == [(str(folder / "mic.opus"), str(folder / "call.opus"))]
+    assert desktop_calls.told == [("play from", -570.0)]
+    assert details.tracks[window.MIXED].player.is_visible() is True
+
+
+@pytest.mark.parametrize(("pressed", "silent_for"), [("Cut it off", 600), ("Keep it", None)])
+def test_cut_it_off_or_keep_it_transcribes_with_the_silence_cut_or_kept(
+    history: Callable[[], window.HistoryWindow],
+    systemd: FakeSystemd,
+    desktop_calls: Desktop,
+    pressed: str,
+    silent_for: int | None,
+) -> None:
+    awaiting_trim()
+    shown = history()
+    row = expand(shown)
+    details = shown.details[FIRST]
+    press(details.silence, "Play")
+
+    press(details.silence, pressed)
+
+    # The player lets go of the tracks first.
+    assert len(desktop_calls.stopped) == 1
+    recording = store.load_recording(FIRST)
+    assert (recording.get("trim_pending"), recording.get("silent_for")) == (None, silent_for)
+    assert [(r["action"], r["status"]) for r in store.load_runs(FIRST)] == [
+        ("transcribe", "queued")
+    ]
+    assert [command[0] for command in systemd.commands] == ["systemd-run"]
+    wait_until(lambda: ("Transcribe", "Queued") in lines(row))
+    assert details.silence.get_visible() is False
 
 
 def test_a_worker_that_does_not_start_shows_as_a_failed_run(

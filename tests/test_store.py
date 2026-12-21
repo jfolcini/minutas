@@ -660,6 +660,50 @@ def test_a_continued_recording_did_not_end_in_its_silence() -> None:
     assert "silent_for" not in store.load_recording(recording_id)
 
 
+@pytest.mark.parametrize(
+    ("pending", "silent_for", "awaits"),
+    [(True, 31, True), (True, 30, False), (False, 600, False), (True, None, False)],
+)
+def test_a_recording_awaits_a_trim_when_finish_and_trim_stopped_it_in_more_silence_than_is_kept(
+    pending: bool,  # noqa: FBT001 - a parameter of the test
+    silent_for: int | None,
+    awaits: bool,  # noqa: FBT001 - a parameter of the test
+) -> None:
+    recording_id = store.create_recording(START)["id"]
+    if pending:
+        store.mark_trim_pending(recording_id)
+    if silent_for is not None:
+        store.mark_ended_silent(recording_id, silent_for)
+
+    assert store.awaits_trim(store.load_recording(recording_id)) is awaits
+
+
+@pytest.mark.parametrize(("cut", "silent_for"), [(True, 600), (False, None)])
+def test_a_silence_settled_is_cut_or_forgotten_and_awaits_nothing(
+    cut: bool,  # noqa: FBT001 - a parameter of the test
+    silent_for: int | None,
+) -> None:
+    recording_id = store.create_recording(START)["id"]
+    store.mark_trim_pending(recording_id)
+    store.mark_ended_silent(recording_id, 600)
+
+    store.settle_silence(recording_id, cut=cut)
+
+    recording = store.load_recording(recording_id)
+    assert (recording.get("trim_pending"), recording.get("silent_for")) == (None, silent_for)
+
+
+def test_a_continued_recording_awaits_no_trim() -> None:
+    recording_id = store.create_recording(START)["id"]
+    store.mark_trim_pending(recording_id)
+    store.mark_ended_silent(recording_id, 600)
+    store.mark_stopped(recording_id, START + timedelta(seconds=690), incomplete=False)
+
+    store.mark_continued(recording_id, START + timedelta(seconds=700))
+
+    assert "trim_pending" not in store.load_recording(recording_id)
+
+
 def test_a_recording_whose_silence_is_cut_ends_that_much_sooner() -> None:
     recording_id = store.create_recording(START)["id"]
     store.mark_ended_silent(recording_id, 630)
