@@ -297,6 +297,28 @@ def test_what_is_heard_is_relative_to_the_room_however_loud_it_is(
     )
 
 
+def test_a_silence_holds_the_audio_of_its_readings_not_the_running_time_between_them() -> None:
+    hearing = capture.Hearing()
+    quiet = [(-90.0, NOTHING_PLAYING)] * 10
+
+    heard_each_second(hearing, quiet)
+    # A laptop asleep for an hour captured nothing.
+    said = heard_each_second(hearing, quiet, first=3600)
+
+    assert said[-1] == 3610 * Gst.SECOND
+    assert hearing.silent_audio() == 20 * Gst.SECOND
+
+
+@pytest.mark.parametrize("end", [[(-20.0, -20.0)], [None]], ids=["heard", "paused"])
+def test_sound_or_a_pause_ends_the_silence_and_the_audio_it_held(
+    end: list[tuple[float, float] | None],
+) -> None:
+    hearing = capture.Hearing()
+    heard_each_second(hearing, [(-90.0, NOTHING_PLAYING)] * 10 + end)
+
+    assert hearing.silent_audio() == 0
+
+
 @pytest.fixture
 def silent_after_a_minute(monkeypatch: pytest.MonkeyPatch) -> str:
     """A recording in progress, whose folder the unit runs its program in, that the top bar
@@ -599,6 +621,37 @@ def test_a_reminder_set_while_recording_counts_the_silence_already_heard(
     assert silent_since(silent_after_a_minute) == after(0)
 
 
+@pytest.mark.parametrize(("quiet_for", "silent_for"), [(59, None), (90, 90)])
+def test_a_recording_that_ends_in_a_silence_that_was_said_says_how_much_audio_it_holds(
+    silent_after_a_minute: str, quiet_for: int, silent_for: int | None
+) -> None:
+    recording = Recording(QUIET, QUIET)
+
+    def script() -> Generator[None]:
+        yield from recording.capture(quiet_for)
+        yield from recording.end()
+
+    assert recording.run(script()) == 0
+
+    assert store.load_recording(silent_after_a_minute).get("silent_for") == silent_for
+
+
+def test_a_recording_heard_again_before_it_ends_did_not_end_in_silence(
+    silent_after_a_minute: str,
+) -> None:
+    recording = Recording([*QUIET, "name=microphone"], QUIET)
+
+    def script() -> Generator[None]:
+        yield from recording.capture(61)
+        yield from recording.hear("sine")
+        yield from recording.capture(3)
+        yield from recording.end()
+
+    assert recording.run(script()) == 0
+
+    assert "silent_for" not in store.load_recording(silent_after_a_minute)
+
+
 def test_a_silence_that_cannot_be_said_stops_no_recording(
     folder: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -613,10 +666,14 @@ def test_a_silence_that_cannot_be_said_stops_no_recording(
     assert recording.run(script()) == 0
 
     assert recorded(folder) == [(90 * SECOND, True), (90 * SECOND, True)]
-    # Said once, to the unit's journal, and not again each second the silence goes on.
+    # Said once, to the unit's journal, and not again each second the silence goes on; then
+    # once more at the end, which keeps the silence.
     missing = store.recording_dir(folder.name) / "recording.json"
     errors = [line for line in capsys.readouterr().err.splitlines() if "Error" in line]
-    assert errors == [f"FileNotFoundError: [Errno 2] No such file or directory: '{missing}'"]
+    assert errors == [
+        f"FileNotFoundError: [Errno 2] No such file or directory: '{missing}'",
+        "FileNotFoundError(2, 'No such file or directory')",
+    ]
 
 
 def test_the_units_program_ends_both_tracks_properly_on_sigint(folder: Path) -> None:

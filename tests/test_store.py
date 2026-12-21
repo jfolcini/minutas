@@ -638,6 +638,41 @@ def test_a_pause_or_a_stop_ends_a_silence(end: Callable[[str], None]) -> None:
     assert "silent_since" not in store.load_recording(recording_id)
 
 
+def test_a_recording_that_ended_silent_keeps_how_much_of_its_audio_the_silence_holds() -> None:
+    recording_id = store.create_recording(START)["id"]
+    store.mark_silent(recording_id, START + timedelta(seconds=60))
+
+    store.mark_ended_silent(recording_id, 630)
+    store.mark_stopped(recording_id, START + timedelta(seconds=690), incomplete=False)
+
+    recording = store.load_recording(recording_id)
+    assert recording.get("silent_for") == 630
+    assert "silent_since" not in recording
+
+
+def test_a_continued_recording_did_not_end_in_its_silence() -> None:
+    recording_id = store.create_recording(START)["id"]
+    store.mark_ended_silent(recording_id, 630)
+    store.mark_stopped(recording_id, START + timedelta(seconds=690), incomplete=False)
+
+    store.mark_continued(recording_id, START + timedelta(seconds=700))
+
+    assert "silent_for" not in store.load_recording(recording_id)
+
+
+def test_a_recording_whose_silence_is_cut_ends_that_much_sooner() -> None:
+    recording_id = store.create_recording(START)["id"]
+    store.mark_ended_silent(recording_id, 630)
+    store.mark_stopped(recording_id, START + timedelta(seconds=690), incomplete=False)
+
+    store.mark_silence_cut(recording_id, 600)
+
+    recording = store.load_recording(recording_id)
+    assert recording["stopped_at"] == "2026-11-18T13:07:12+00:00"
+    assert "silent_for" not in recording
+    assert store.duration_seconds(recording) == 90
+
+
 @pytest.mark.parametrize(
     "end",
     [

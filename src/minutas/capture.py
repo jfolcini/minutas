@@ -65,6 +65,9 @@ class Hearing:
         self.levels: dict[str, deque[float]] = {}
         self.loud: dict[str, deque[bool]] = {}
         self.since: int | None = None
+        # How much of each track's audio the silence holds: a laptop that sleeps captures
+        # nothing, while the running time can go on.
+        self.quiet_audio: dict[str, int] = {}
 
     def reading(self, track: str, start: int, end: int, level: float) -> int | None:
         """Takes a track's level from start to end; returns how long neither track has been
@@ -78,15 +81,24 @@ class Hearing:
         if sum(loud) >= ear.seconds:
             # Whatever the other track said of the same second, silence starts after it.
             self.since = end
+            self.quiet_audio.clear()
             return None
         if self.since is None:
             self.since = start
+        self.quiet_audio[track] = self.quiet_audio.get(track, 0) + end - start
         return end - self.since
 
     def pause(self) -> None:
         """Nothing is heard while paused, which is no silence: it counts again from the resume.
         The room's floor stays."""
         self.since = None
+        self.quiet_audio.clear()
+
+    def silent_audio(self) -> int:
+        """How much audio the silence holds on the track that holds least of it."""
+        if len(self.quiet_audio) < len(self.levels):
+            return 0
+        return min(self.quiet_audio.values())
 
 
 def local_now() -> datetime:
@@ -129,6 +141,18 @@ class Silence:
         # A silence never spans a pause, so it began as long ago as it has lasted.
         store.mark_silent(self.recording_id, self.now() - timedelta(microseconds=quiet // 1000))
         store.write_status()
+
+    def stopped(self) -> None:
+        """Tells the recording how much of its audio is the silence it ended in, once that was
+        said: the worker cuts it off."""
+        if not self.said:
+            return
+        seconds = self.hearing.silent_audio() // Gst.SECOND
+        try:
+            store.mark_ended_silent(self.recording_id, seconds)
+        except (OSError, ValueError) as error:
+            # To the unit's journal: the recording keeps its silence.
+            sys.stderr.write(f"{error!r}\n")
 
     def paused(self) -> None:
         # The store forgets the silence it was told of when it marks the pause.
@@ -184,6 +208,7 @@ def run(pipeline: Gst.Pipeline, now: Callable[[], datetime] = local_now) -> int:
     pipeline.set_state(Gst.State.PLAYING)
     loop.run()
     pipeline.set_state(Gst.State.NULL)
+    silence.stopped()
     for watch in watches:
         GLib.source_remove(watch)
     bus.remove_signal_watch()

@@ -1,9 +1,10 @@
 """The transcription worker's joiner: in the recording's folder it runs in, joins what each track
-recorded after Continue onto the track, as one Opus stream encoded as the recorder encodes.
+recorded after Continue onto the track, as one Opus stream encoded as the recorder encodes; then
+it cuts the silence a forgotten recording ended in off the tracks.
 
-Every joined file is written beside its track and checked first: it decodes, and it plays for as
-long as what went into it. Only then does each take its track's place and the part go, so a join
-that fails, or is killed, loses nothing.
+Every joined or cut file is written beside its track and checked first: it decodes, and it plays
+for as long as it should. Only then does each take its track's place and the part go, so a join
+or a cut that fails, or is killed, loses nothing.
 """
 
 import os
@@ -26,16 +27,27 @@ TOLERANCE = Gst.SECOND // 10
 # 10 ms of silence at the tracks' 16 kHz, repeated for as long as it takes.
 SILENCE = ["audiotestsrc", "wave=silence", "samplesperbuffer=160"]
 SILENCE_BUFFER = Gst.SECOND // 100
+# Of the silence a recording ended in, what stays on the tracks: a word or two can fall short of
+# being heard.
+KEPT_SILENCE_SECONDS = 30
+# Each track cut short, while the joiner writes and checks it.
+CUT = ("mic.cut.opus", "call.cut.opus")
 
 
 class JoinError(Exception):
     pass
 
 
-def play(description: list[str]) -> int:
-    """Runs the pipeline to its end; returns how long what reached its sink plays for, in
-    nanoseconds."""
+def play(description: list[str], end: int | None = None) -> int:
+    """Runs the pipeline to its end, or to end, in nanoseconds; returns how long what reached its
+    sink plays for."""
     pipeline = cast("Gst.Pipeline", Gst.parse_launchv(description))
+    if end is not None:
+        pipeline.set_state(Gst.State.PAUSED)
+        # A seek is taken only once the pipeline has prerolled.
+        pipeline.get_state(Gst.CLOCK_TIME_NONE)
+        flags = Gst.SeekFlags.FLUSH | Gst.SeekFlags.ACCURATE
+        pipeline.seek(1.0, Gst.Format.TIME, flags, Gst.SeekType.SET, 0, Gst.SeekType.SET, end)
     pipeline.set_state(Gst.State.PLAYING)
     ended = cast(
         "Gst.Message",
@@ -80,21 +92,26 @@ def join(track: str, part: str, whole: str, before: int, start: int) -> bool:
     sources.append(decoded(part))
     linked = [word for source in sources for word in (*source, "!", "joined.")]
     play([*recorder.track_branch(END_TO_END, whole), *linked])
+    check(whole, start + after, "joined", "its parts")
+    return True
+
+
+def check(whole: str, expected: int, made: str, what: str) -> None:
+    """Raises JoinError unless whole, the file made, plays for as long as what went into it,
+    expected, and puts it on the disk."""
     lasts = length(whole)
-    if abs(lasts - (start + after)) > TOLERANCE:
+    if abs(lasts - expected) > TOLERANCE:
         reason = (
-            f"the joined file plays for {lasts / Gst.SECOND:.1f} s, "
-            f"its parts for {(start + after) / Gst.SECOND:.1f} s"
+            f"the {made} file plays for {lasts / Gst.SECOND:.1f} s, "
+            f"{what} for {expected / Gst.SECOND:.1f} s"
         )
         raise JoinError(reason)
     with Path(whole).open("rb") as written:
         # A rename that reaches the disk before the data leaves a cut track after a power cut.
         os.fsync(written.fileno())
-    return True
 
 
-def main() -> int:
-    Gst.init(None)
+def join_parts() -> int:
     lengths = [length(track) for track in store.TRACKS]
     # The parts started together, so each goes on where the longer track ends: a recorder that
     # died wrote neither track's last page, and one can end before the other.
@@ -133,6 +150,45 @@ def main() -> int:
         if name not in kept:
             Path(name).unlink(missing_ok=True)
     return 0
+
+
+def cut_silence() -> None:
+    """Cuts the silence the recording was still in when it stopped off both tracks, all but
+    KEPT_SILENCE_SECONDS of it. One that can't be cut stays, and is cut on the next try."""
+    recording_id = Path.cwd().name
+    silent_for = store.load_recording(recording_id).get("silent_for")
+    # A part kept beside its track holds the recording's end, which the track does not.
+    if silent_for is None or any(store.has_audio(Path(part)) for part in store.PARTS):
+        return
+    # The silence lasted the reminder's minute at least, but a laptop asleep captured none of it.
+    seconds = max(0, silent_for - KEPT_SILENCE_SECONDS)
+    lengths = [length(track) for track in store.TRACKS]
+    # The tracks end together, the shorter one first only when a recorder died.
+    end = max(lengths) - seconds * Gst.SECOND
+    cut: list[tuple[str, str]] = []
+    try:
+        for track, whole, before in zip(store.TRACKS, CUT, lengths, strict=True):
+            if before > end:
+                play(recorder.track_branch(decoded(track), whole), end)
+                check(whole, end, "cut", "what it keeps")
+                cut.append((whole, track))
+    except JoinError as error:
+        for name in CUT:
+            Path(name).unlink(missing_ok=True)
+        sys.stderr.write(f"Could not cut the silence the recording ended in: {error}.\n")
+        return
+    # Before the tracks are cut: one cut short of its end leaves the silence, never a second cut.
+    store.mark_silence_cut(recording_id, seconds)
+    for whole, track in cut:
+        Path(whole).replace(track)
+
+
+def main() -> int:
+    Gst.init(None)
+    joined = join_parts()
+    if joined == 0:
+        cut_silence()
+    return joined
 
 
 if __name__ == "__main__":
