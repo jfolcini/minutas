@@ -638,30 +638,21 @@ def test_a_pause_or_a_stop_ends_a_silence(end: Callable[[str], None]) -> None:
     assert "silent_since" not in store.load_recording(recording_id)
 
 
-def test_a_recording_stopped_while_silent_says_how_long_it_had_been() -> None:
+def test_a_recording_that_ended_silent_keeps_how_much_of_its_audio_the_silence_holds() -> None:
     recording_id = store.create_recording(START)["id"]
     store.mark_silent(recording_id, START + timedelta(seconds=60))
 
-    store.mark_stopped(
-        recording_id, START + timedelta(seconds=690, microseconds=900_000), incomplete=False
-    )
-
-    assert store.load_recording(recording_id).get("silent_for") == 630
-
-
-def test_a_recording_stopped_while_heard_was_not_silent_for_any_time() -> None:
-    recording_id = store.create_recording(START)["id"]
-    store.mark_silent(recording_id, START + timedelta(seconds=60))
-    store.mark_heard(recording_id)
-
+    store.mark_ended_silent(recording_id, 630)
     store.mark_stopped(recording_id, START + timedelta(seconds=690), incomplete=False)
 
-    assert "silent_for" not in store.load_recording(recording_id)
+    recording = store.load_recording(recording_id)
+    assert recording.get("silent_for") == 630
+    assert "silent_since" not in recording
 
 
 def test_a_continued_recording_did_not_end_in_its_silence() -> None:
     recording_id = store.create_recording(START)["id"]
-    store.mark_silent(recording_id, START + timedelta(seconds=60))
+    store.mark_ended_silent(recording_id, 630)
     store.mark_stopped(recording_id, START + timedelta(seconds=690), incomplete=False)
 
     store.mark_continued(recording_id, START + timedelta(seconds=700))
@@ -671,7 +662,7 @@ def test_a_continued_recording_did_not_end_in_its_silence() -> None:
 
 def test_a_recording_whose_silence_is_cut_ends_that_much_sooner() -> None:
     recording_id = store.create_recording(START)["id"]
-    store.mark_silent(recording_id, START + timedelta(seconds=60))
+    store.mark_ended_silent(recording_id, 630)
     store.mark_stopped(recording_id, START + timedelta(seconds=690), incomplete=False)
 
     store.mark_silence_cut(recording_id, 600)

@@ -27,8 +27,8 @@ TOLERANCE = Gst.SECOND // 10
 # 10 ms of silence at the tracks' 16 kHz, repeated for as long as it takes.
 SILENCE = ["audiotestsrc", "wave=silence", "samplesperbuffer=160"]
 SILENCE_BUFFER = Gst.SECOND // 100
-# Of the silence a recording ended in, what stays on the tracks: the stop is timed by the clock,
-# a few seconds after the recorder last wrote, and a word or two can fall short of being heard.
+# Of the silence a recording ended in, what stays on the tracks: a word or two can fall short of
+# being heard.
 KEPT_SILENCE_SECONDS = 30
 # Each track cut short, while the joiner writes and checks it.
 CUT = ("mic.cut.opus", "call.cut.opus")
@@ -160,8 +160,8 @@ def cut_silence() -> None:
     # A part kept beside its track holds the recording's end, which the track does not.
     if silent_for is None or any(store.has_audio(Path(part)) for part in store.PARTS):
         return
-    # At least the silence reminder's minute, so more than is kept.
-    seconds = silent_for - KEPT_SILENCE_SECONDS
+    # The silence lasted the reminder's minute at least, but a laptop asleep captured none of it.
+    seconds = max(0, silent_for - KEPT_SILENCE_SECONDS)
     lengths = [length(track) for track in store.TRACKS]
     # The tracks end together, the shorter one first only when a recorder died.
     end = max(lengths) - seconds * Gst.SECOND

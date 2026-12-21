@@ -252,11 +252,8 @@ def test_the_joiner_runs_as_a_program_in_the_recordings_folder(folder: Path) -> 
 
 
 def ended_silent(seconds: int) -> None:
-    """The recording was still silent, and had been for seconds, when it stopped."""
-    recording_id = Path.cwd().name
-    store.mark_continued(recording_id, STOP)
-    store.mark_silent(recording_id, STOP + timedelta(minutes=1) - timedelta(seconds=seconds))
-    store.mark_stopped(recording_id, STOP + timedelta(minutes=1), incomplete=False)
+    """The recording was still silent when it stopped, for seconds of its audio."""
+    store.mark_ended_silent(Path.cwd().name, seconds)
 
 
 @pytest.fixture
@@ -282,7 +279,7 @@ def test_the_silence_a_recording_ended_in_is_cut_off_its_end_but_for_what_is_kep
         assert first_loud_buffer(track) == BEFORE
     recording = store.load_recording(Path.cwd().name)
     assert "silent_for" not in recording
-    assert recording["stopped_at"] == "2026-11-18T13:26:40+00:00"
+    assert recording["stopped_at"] == "2026-11-18T13:25:40+00:00"
 
 
 @pytest.mark.usefixtures("kept_silence")
@@ -296,6 +293,20 @@ def test_a_track_that_ends_before_what_is_kept_stays_as_it_is() -> None:
 
     assert audio_in("mic.opus") == (BEFORE * OPUS_BUFFER - seconds_of(3) - CUT_SHORT, 1, True)
     assert Path("call.opus").read_bytes() == short
+
+
+@pytest.mark.usefixtures("kept_silence")
+def test_a_silence_that_holds_less_audio_than_is_kept_is_not_cut() -> None:
+    # A laptop that slept through it captured none of the silence's minutes.
+    recorded = {name: record(name, BEFORE, TONE) for name in store.TRACKS}
+    ended_silent(0)
+
+    assert join.main() == 0
+
+    assert {name: Path(name).read_bytes() for name in files()} == recorded
+    recording = store.load_recording(Path.cwd().name)
+    assert "silent_for" not in recording
+    assert recording["stopped_at"] == "2026-11-18T13:25:42+00:00"
 
 
 @pytest.mark.usefixtures("kept_silence")
