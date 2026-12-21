@@ -3,6 +3,7 @@ import subprocess
 import sys
 from array import array
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
 
@@ -24,6 +25,12 @@ BUFFER = 1024
 OPUS_BUFFER = 3072
 BEFORE, AFTER = 80, 40
 SILENCE, TONE = "silence", "sine"
+# Opus's samples a second.
+OPUS_RATE = 48000
+# How much shorter than asked a cut track decodes: an Opus stream's pre-skip.
+CUT_SHORT = 312
+START = datetime(2026, 11, 18, 13, 5, 42, tzinfo=UTC)
+STOP = START + timedelta(minutes=20)
 
 
 def run(description: list[str]) -> None:
@@ -83,14 +90,18 @@ def first_loud_buffer(name: str) -> int:
 
 
 def files() -> list[str]:
-    return sorted(path.name for path in Path().iterdir())
+    """The audio in the recording's folder."""
+    return sorted(path.name for path in Path().glob("*.opus"))
 
 
 @pytest.fixture(autouse=True)
-def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def folder(monkeypatch: pytest.MonkeyPatch) -> Path:
     """The recording's folder, where the worker runs the joiner."""
-    monkeypatch.chdir(tmp_path)
-    return tmp_path
+    recording_id = store.create_recording(START)["id"]
+    store.mark_stopped(recording_id, STOP, incomplete=False)
+    path = store.recording_dir(recording_id)
+    monkeypatch.chdir(path)
+    return path
 
 
 def stopped_and_continued() -> dict[str, bytes]:
@@ -238,3 +249,85 @@ def test_the_joiner_runs_as_a_program_in_the_recordings_folder(folder: Path) -> 
     assert (joiner.returncode, joiner.stderr) == (0, b"")
     assert files() == ["call.opus", "mic.opus"]
     assert audio_in("mic.opus") == ((BEFORE + AFTER) * OPUS_BUFFER, 1, True)
+
+
+def ended_silent(seconds: int) -> None:
+    """The recording was still silent, and had been for seconds, when it stopped."""
+    recording_id = Path.cwd().name
+    store.mark_continued(recording_id, STOP)
+    store.mark_silent(recording_id, STOP + timedelta(minutes=1) - timedelta(seconds=seconds))
+    store.mark_stopped(recording_id, STOP + timedelta(minutes=1), incomplete=False)
+
+
+@pytest.fixture
+def kept_silence(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(join, "KEPT_SILENCE_SECONDS", 1)
+
+
+def seconds_of(audio: int) -> int:
+    return audio * OPUS_RATE
+
+
+@pytest.mark.usefixtures("kept_silence")
+def test_the_silence_a_recording_ended_in_is_cut_off_its_end_but_for_what_is_kept() -> None:
+    stopped_and_continued()
+    ended_silent(3)
+
+    assert join.main() == 0
+
+    assert files() == ["call.opus", "mic.opus"]
+    for track in store.TRACKS:
+        kept = (BEFORE + AFTER) * OPUS_BUFFER - seconds_of(2) - CUT_SHORT
+        assert audio_in(track) == (kept, 1, True)
+        assert first_loud_buffer(track) == BEFORE
+    recording = store.load_recording(Path.cwd().name)
+    assert "silent_for" not in recording
+    assert recording["stopped_at"] == "2026-11-18T13:26:40+00:00"
+
+
+@pytest.mark.usefixtures("kept_silence")
+def test_a_track_that_ends_before_what_is_kept_stays_as_it_is() -> None:
+    # A recorder that died wrote neither track's last page; the call's ended long before.
+    record("mic.opus", BEFORE, TONE)
+    short = record("call.opus", 30, TONE)
+    ended_silent(4)
+
+    assert join.main() == 0
+
+    assert audio_in("mic.opus") == (BEFORE * OPUS_BUFFER - seconds_of(3) - CUT_SHORT, 1, True)
+    assert Path("call.opus").read_bytes() == short
+
+
+@pytest.mark.usefixtures("kept_silence")
+def test_no_silence_is_cut_while_a_part_that_does_not_decode_holds_the_end() -> None:
+    recorded = stopped_and_continued()
+    Path("call.continued.opus").write_bytes(headers_alone(recorded["call.continued.opus"]))
+    ended_silent(3)
+
+    assert join.main() == 0
+
+    assert Path("call.opus").read_bytes() == recorded["call.opus"]
+    assert audio_in("mic.opus") == ((BEFORE + AFTER) * OPUS_BUFFER, 1, True)
+    assert store.load_recording(Path.cwd().name).get("silent_for") == 3
+
+
+@pytest.mark.usefixtures("kept_silence")
+def test_a_silence_that_cannot_be_cut_stays_for_the_next_try(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    recorded = {name: record(name, BEFORE, TONE) for name in store.TRACKS}
+    ended_silent(4)
+    decodes = join.length
+    # The mic's cut goes well, and the call's writes a file that does not decode.
+    monkeypatch.setattr(
+        join, "length", lambda name: 0 if name == "call.cut.opus" else decodes(name)
+    )
+
+    assert join.main() == 0
+
+    assert {name: Path(name).read_bytes() for name in files()} == recorded
+    assert store.load_recording(Path.cwd().name).get("silent_for") == 4
+    assert capfd.readouterr().err.splitlines()[-1] == (
+        "Could not cut the silence the recording ended in: "
+        "the cut file plays for 0.0 s, what it keeps for 2.1 s."
+    )

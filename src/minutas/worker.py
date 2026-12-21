@@ -1,7 +1,8 @@
 """Runs queued Transcribe runs one at a time, oldest first, in a systemd user unit.
 
-A run first joins onto the tracks what the recording recorded after Continue: the recorder's
-unit, whose exit command gets a few seconds, has no time for it.
+A run first joins onto the tracks what the recording recorded after Continue, and cuts off the
+silence a forgotten recording ended in: the recorder's unit, whose exit command gets a few
+seconds, has no time for either.
 
 The worker holds DATA/worker.lock while it runs and gives it up, inside the store lock, only
 once it finds no queued run. A run queued while the lock is held is sure to be seen; one queued
@@ -276,8 +277,8 @@ def follow(recording_id: str, index: int, printed: Iterable[str]) -> None:
 
 
 def join_parts(folder: Path, log: IO[str]) -> int:
-    """Joins what the recording recorded after Continue onto its tracks; the joiner's exit
-    status."""
+    """Joins what the recording recorded after Continue onto its tracks, and cuts the silence it
+    ended in off them; the joiner's exit status."""
     joiner = subprocess.run(  # noqa: S603 - this module's own argument list
         JOINER, cwd=folder, stdin=subprocess.DEVNULL, stderr=log, check=False
     )
@@ -317,7 +318,9 @@ def transcribe(recording_id: str, index: int) -> Outcome:
         if store.load_runs(recording_id)[index]["status"] == "cancelled":
             # set_outcome keeps the outcome Cancel wrote.
             return Outcome(status="cancelled", error=None, details=None, output=None)
-        joining = any(store.has_audio(folder / part) for part in store.PARTS)
+        joining = any(store.has_audio(folder / part) for part in store.PARTS) or (
+            "silent_for" in store.load_recording(recording_id)
+        )
     log = store.run_log(recording_id, index)
     # stderr is the log, whose last line is the reason either program failed.
     with log.open("w") as stderr:

@@ -137,7 +137,8 @@ ASKING_DEVIN = "Asking Devin for the models your account can use…"
 BUILT_IN_SKILL = "Built-in: meeting notes"
 SILENCE_NOTE = (
     "The top bar says when neither your microphone nor the computer's audio has been heard for "
-    "that long, in case the recording was forgotten."
+    "that long, in case the recording was forgotten; one finished after such a silence has all "
+    "but half a minute of it cut off."
 )
 ECHO_CANCEL_NOTE = (
     "Records the microphone with the computer's sound taken out, so a call on speakers isn't "

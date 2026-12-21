@@ -77,6 +77,10 @@ class Recording(TypedDict):
     # When neither track was heard any more, once that has lasted as long as the settings'
     # silence reminder; there only until either is heard again, it pauses or it stops.
     silent_since: NotRequired[str]
+    # How long, in whole seconds, it had been silent when it stopped, when silent_since was there
+    # then: the forgotten end the worker cuts before it transcribes. There until it is cut or the
+    # recording is continued, which puts the silence in the middle.
+    silent_for: NotRequired[int]
     # There when echo cancellation was on as it started: whether its mic track is PipeWire's
     # echo-cancelled mic, or the plain one because that did not start.
     echo_cancelled: NotRequired[bool]
@@ -310,6 +314,7 @@ def reopen(recording: Recording, continued: datetime) -> None:
     recording["stopped_at"] = None
     recording["incomplete"] = False
     recording["continued"] = True
+    recording.pop("silent_for", None)
     # A discard the Trash refused is over: this stop transcribes it.
     recording.pop("discarded", None)
 
@@ -341,9 +346,23 @@ def mark_stopped(recording_id: str, stopped: datetime, *, incomplete: bool) -> N
         recording = load_recording(recording_id)
         end_pause(recording, stopped)
         # A Continue counts silence afresh.
-        recording.pop("silent_since", None)
+        silent_since = recording.pop("silent_since", None)
+        if silent_since is not None:
+            silent = stopped - datetime.fromisoformat(silent_since)
+            recording["silent_for"] = int(silent.total_seconds())
         recording["stopped_at"] = stopped.isoformat(timespec="seconds")
         recording["incomplete"] = incomplete
+        write_json(recording_dir(recording_id) / "recording.json", recording)
+
+
+def mark_silence_cut(recording_id: str, seconds: int) -> None:
+    """The recording's tracks end that much sooner: so does the recording."""
+    with lock():
+        recording = load_recording(recording_id)
+        recording.pop("silent_for", None)
+        stopped = datetime.fromisoformat(cast("str", recording["stopped_at"]))
+        cut = stopped - timedelta(seconds=seconds)
+        recording["stopped_at"] = cut.isoformat(timespec="seconds")
         write_json(recording_dir(recording_id) / "recording.json", recording)
 
 

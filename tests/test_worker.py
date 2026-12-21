@@ -1171,6 +1171,23 @@ def test_work_runs_no_joiner_for_parts_that_hold_no_audio(system: FakeSystem) ->
 
 
 @pytest.mark.usefixtures("speech", "sigterm")
+def test_work_runs_the_joiner_to_cut_the_silence_a_recording_ended_in(
+    system: FakeSystem,
+) -> None:
+    recording_id = store.create_recording(START)["id"]
+    store.mark_silent(recording_id, START + timedelta(seconds=60))
+    store.mark_stopped(recording_id, START + timedelta(seconds=900), incomplete=False)
+    for name in store.TRACKS:
+        (store.recording_dir(recording_id) / name).write_bytes(b"OggS")
+    put_runs(recording_id, [queued_run(START + timedelta(seconds=900))])
+
+    worker.work()
+
+    assert system.commands()[0] == JOINER
+    assert system.transcribed() == [recording_id]
+
+
+@pytest.mark.usefixtures("speech", "sigterm")
 def test_work_leaves_alone_what_continue_records_after_it_took_the_run(
     system: FakeSystem, monkeypatch: pytest.MonkeyPatch
 ) -> None:
