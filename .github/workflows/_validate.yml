@@ -126,10 +126,28 @@ jobs:
             gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
             xvfb dbus-daemon
 
+      # GTK has crashed the window's tests while Settings opened, and Python's own report of a
+      # crash stops at the call into GTK: the core dump holds the rest, for the next step.
       - name: pytest (coverage gate)
         env:
           PYTEST_ARGS: ${{ matrix.pytest-args }}
-        run: uv run pytest --cov-report=xml ${PYTEST_ARGS:+"$PYTEST_ARGS"}
+        run: |
+          sudo sysctl -q kernel.core_pattern="$RUNNER_TEMP/core.%p"
+          ulimit -c unlimited
+          uv run pytest --cov-report=xml ${PYTEST_ARGS:+"$PYTEST_ARGS"}
+
+      - name: C backtrace of a crash
+        if: failure()
+        env:
+          DEBUGINFOD_URLS: https://debuginfod.ubuntu.com
+        run: |
+          shopt -s nullglob
+          cores=("$RUNNER_TEMP"/core.*)
+          [ "${#cores[@]}" -gt 0 ] || exit 0
+          sudo apt-get install -y -q --no-install-recommends gdb
+          for core in "${cores[@]}"; do
+            gdb -batch -iex 'set debuginfod enabled on' -ex 'thread apply all bt full' .venv/bin/python "$core"
+          done
 
       # Every line a PR adds or changes is covered, whatever the project total.
       - name: Changed lines covered (diff-cover)
