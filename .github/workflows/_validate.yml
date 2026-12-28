@@ -145,6 +145,11 @@ jobs:
           cores=("$RUNNER_TEMP"/core.*)
           [ "${#cores[@]}" -gt 0 ] || exit 0
           sudo apt-get install -y -q --no-install-recommends gdb
+          # That server cuts GTK's file short; Launchpad keeps the package it comes from.
+          version=$(dpkg-query -W -f '${Version}' libgtk-4-1)
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/gtk.ddeb" \
+            "https://launchpad.net/ubuntu/+archive/primary/+files/libgtk-4-1-dbgsym_${version}_amd64.ddeb" &&
+            sudo dpkg -x "$RUNNER_TEMP/gtk.ddeb" /
           for core in "${cores[@]}"; do
             gdb -batch -iex 'set debuginfod enabled on' -ex 'thread apply all bt full' .venv/bin/python "$core"
           done
