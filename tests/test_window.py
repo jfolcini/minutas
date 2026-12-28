@@ -1,3 +1,4 @@
+import ctypes
 import fcntl
 import gc
 import json
@@ -5158,3 +5159,14 @@ def test_settings_open_over_the_recordings_window() -> None:
     GLib.source_remove(watchdog)
 
     assert seen == [True, MODELS]
+
+
+def test_crash_on_purpose() -> None:
+    gtk = ctypes.CDLL("libgtk-4.so.1")
+
+    def crash() -> bool:
+        gtk.gtk_widget_get_first_child(ctypes.c_void_p(16))
+        return GLib.SOURCE_REMOVE
+
+    GLib.idle_add(crash)
+    wait_until(lambda: False)
