@@ -1,3 +1,7 @@
 # Advisories no upgrade can fix yet. osv-scanner, and so Scorecard's Vulnerabilities check,
 # skips them in uv.lock, and the pip-audit hook reads its --ignore-vuln flags from here.
 # Drop each when its holder lifts the bound.
+
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+reason = "pillow: no release fixes it yet; it comes in with pyannote's matplotlib, and nothing here runs ImageMath"
