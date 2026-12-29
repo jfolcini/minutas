@@ -21,7 +21,7 @@ speech = [
     "silero-vad>=6.2.3",
     "soundfile>=0.14.0",
     # silero-vad 6.3 loads its model with torch.jit.load, which torch 2.16 removed.
-    "torch>=2.15.0,<2.16",
+    "torch>=2.15.0,<2.17",
     "transformers>=5.27.0",
 ]
 
